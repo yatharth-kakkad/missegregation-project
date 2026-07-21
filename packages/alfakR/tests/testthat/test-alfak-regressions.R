@@ -69,6 +69,12 @@ reference_qr_accum <- function(x_trim, dx_dt) {
   list(Q_accum = Q_accum, r_accum = r_accum)
 }
 
+expect_invalid_args <- function(fn, base_args, cases) {
+  for (name in names(cases)) for (value in cases[[name]]) {
+    expect_error(do.call(fn, utils::modifyList(base_args, stats::setNames(list(value), name))), sprintf("`%s`", name))
+  }
+}
+
 test_that("minobs includes karyotypes exactly at the threshold", {
   yi <- list(
     x = make_counts(
@@ -335,16 +341,10 @@ test_that("alfak validates optional arguments before running heavy work", {
       ))
       expect_identical(returned, 0.1)
 
-      expect_error(alfakR::alfak(yi = yi, outdir = tempfile(), minobs = 1, nboot = 0, n0 = 1e4, nb = 1e6, pm = 1e-4), "`nboot`")
-      expect_error(alfakR::alfak(yi = yi, outdir = tempfile(), minobs = 1, nboot = -1, n0 = 1e4, nb = 1e6, pm = 1e-4), "`nboot`")
-      expect_error(alfakR::alfak(yi = yi, outdir = tempfile(), minobs = 1, nboot = 1.5, n0 = 1e4, nb = 1e6, pm = 1e-4), "`nboot`")
-      expect_error(alfakR::alfak(yi = yi, outdir = tempfile(), minobs = 1, nboot = 1, n0 = 0, nb = 1e6, pm = 1e-4), "`n0`")
-      expect_error(alfakR::alfak(yi = yi, outdir = tempfile(), minobs = 1, nboot = 1, n0 = Inf, nb = 1e6, pm = 1e-4), "`n0`")
-      expect_error(alfakR::alfak(yi = yi, outdir = tempfile(), minobs = 1, nboot = 1, n0 = 1e4, nb = NA_real_, pm = 1e-4), "`nb`")
-      expect_error(alfakR::alfak(yi = yi, outdir = tempfile(), minobs = 1, nboot = 1, n0 = 1e4, nb = 1e6, pm = Inf), "`pm`")
-      expect_error(alfakR::alfak(yi = yi, outdir = tempfile(), minobs = 1, nboot = 1, n0 = 1e4, nb = 1e6, pm = 1e-4, correct_efflux = NA), "`correct_efflux`")
-      expect_error(alfakR::alfak(yi = yi, outdir = tempfile(), minobs = 1, nboot = 1, n0 = 1e4, nb = 1e6, pm = 1e-4, correct_efflux = "TRUE"), "`correct_efflux`")
-      expect_error(alfakR::alfak(yi = yi, outdir = tempfile(), minobs = 1, nboot = 1, n0 = 1e4, nb = 1e6, pm = 1e-4, correct_efflux = 1), "`correct_efflux`")
+      expect_invalid_args(alfakR::alfak,
+        list(yi = yi, outdir = tempfile(), minobs = 1, nboot = 1, n0 = 1e4, nb = 1e6, pm = 1e-4),
+        list(nboot = list(0, -1, 1.5), n0 = list(0, Inf), nb = list(NA_real_),
+             pm = list(Inf), correct_efflux = list(NA, "TRUE", 1)))
     },
     solve_fitness_bootstrap = function(...) {
       seen$solve_called <- TRUE
@@ -384,14 +384,10 @@ test_that("solve_fitness_bootstrap validates bootstrap controls and pm before ne
 
   testthat::with_mocked_bindings(
     {
-      expect_error(alfakR:::solve_fitness_bootstrap(yi, minobs = 1, nboot = 0, n0 = 1e4, nb = 1e6, pm = 1e-4), "`nboot`")
-      expect_error(alfakR:::solve_fitness_bootstrap(yi, minobs = 1, nboot = 1, n0 = 0, nb = 1e6, pm = 1e-4), "`n0`")
-      expect_error(alfakR:::solve_fitness_bootstrap(yi, minobs = 1, nboot = 1, n0 = 1e4, nb = NA_real_, pm = 1e-4), "`nb`")
-      expect_error(alfakR:::solve_fitness_bootstrap(yi, minobs = 1, nboot = 1, n0 = 1e4, nb = 1e6, pm = NA_real_), "`pm`")
-      expect_error(alfakR:::solve_fitness_bootstrap(yi, minobs = 1, nboot = 1, n0 = 1e4, nb = 1e6, pm = Inf), "`pm`")
-      expect_error(alfakR:::solve_fitness_bootstrap(yi, minobs = 1, nboot = 1, n0 = 1e4, nb = 1e6, pm = 1e-4, correct_efflux = NA), "`correct_efflux`")
-      expect_error(alfakR:::solve_fitness_bootstrap(yi, minobs = 1, nboot = 1, n0 = 1e4, nb = 1e6, pm = 1e-4, correct_efflux = "TRUE"), "`correct_efflux`")
-      expect_error(alfakR:::solve_fitness_bootstrap(yi, minobs = 1, nboot = 1, n0 = 1e4, nb = 1e6, pm = 1e-4, correct_efflux = 1), "`correct_efflux`")
+      expect_invalid_args(alfakR:::solve_fitness_bootstrap,
+        list(data = yi, minobs = 1, nboot = 1, n0 = 1e4, nb = 1e6, pm = 1e-4),
+        list(nboot = list(0), n0 = list(0), nb = list(NA_real_), pm = list(NA_real_, Inf),
+             correct_efflux = list(NA, "TRUE", 1)))
     },
     gen_nn_info = function(...) {
       seen$gen_nn_called <- TRUE

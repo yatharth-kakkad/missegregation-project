@@ -510,7 +510,7 @@ importance of calibrating passage times (`dt`) and correcting for efflux
     #> loaded via a namespace (and not attached):
     #>  [1] Matrix_1.7-0      gtable_0.3.5      highr_0.11        crayon_1.5.3     
     #>  [5] dplyr_1.1.4       compiler_4.4.1    maps_3.4.2        tidyselect_1.2.1 
-    #>  [9] Rcpp_1.0.13       tidyr_1.3.1       scales_1.3.0      yaml_2.3.10      
+    #>  [9] Rcpp_1.0.13       scales_1.3.0      yaml_2.3.10
     #> [13] fastmap_1.2.0     lattice_0.22-6    R6_2.5.1          labeling_0.4.3   
     #> [17] generics_0.1.3    knitr_1.48        dotCall64_1.1-1   tibble_3.2.1     
     #> [21] munsell_0.5.1     pillar_1.10.2     rlang_1.1.4       xfun_0.47        

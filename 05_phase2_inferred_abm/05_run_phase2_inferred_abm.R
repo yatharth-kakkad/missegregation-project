@@ -31,17 +31,12 @@ phase1_root <- file.path(project_dir, "outputs", "bounded_grf")
 out_root <- file.path(project_dir, "outputs", "phase2_abm")
 dir.create(out_root, recursive = TRUE, showWarnings = FALSE)
 landscape_dir <- file.path(project_dir, "data", "landscapes")
-reference <- readRDS(file.path(project_dir, "data", "reference_ploidy", "reference_ploidy.rds"))
-reference_digest <- object_digest(reference)
-bound_profile <- reference$bound_profile
-bound_profile$lower_copy_number <- pmax(1L, as.integer(bound_profile$lower_copy_number))
-bound_profile$upper_copy_number <- as.integer(bound_profile$upper_copy_number)
-if (any(bound_profile$upper_copy_number < bound_profile$lower_copy_number)) {
-  stop("Reference copy-number bounds have upper_copy_number < lower_copy_number after enforcing min copy 1.", call. = FALSE)
-}
-bound_profile_digest <- object_digest(bound_profile)
-lower_copy_numbers <- bound_profile$lower_copy_number
-upper_copy_numbers <- bound_profile$upper_copy_number
+reference_inputs <- read_reference_bounds(project_dir)
+reference_digest <- reference_inputs$reference_digest
+bound_profile <- reference_inputs$bounds
+bound_profile_digest <- reference_inputs$bounds_digest
+lower_copy_numbers <- reference_inputs$lower
+upper_copy_numbers <- reference_inputs$upper
 p_mis_path <- file.path(phase1_root, "p_mis_lhs.csv")
 parameters <- read.csv(p_mis_path, stringsAsFactors = FALSE)
 if (!all(c("p_index", "p_mis") %in% names(parameters))) stop("Invalid phase-1 p_mis_lhs.csv.", call. = FALSE)
@@ -61,19 +56,7 @@ landscape_digest_cache <- new.env(parent = emptyenv())
 landscape_path <- function(landscape_id) file.path(landscape_dir, paste0(landscape_id, ".rds"))
 
 landscape_digest <- function(landscape_id) {
-  if (!exists(landscape_id, envir = landscape_digest_cache, inherits = FALSE)) {
-    assign(landscape_id, file_digest(landscape_path(landscape_id)),
-           envir = landscape_digest_cache)
-  }
-  get(landscape_id, envir = landscape_digest_cache, inherits = FALSE)
-}
-
-fitness_grf <- function(karyotypes, centroids, lambda) {
-  karyotypes <- as.matrix(karyotypes)
-  vapply(seq_len(nrow(karyotypes)), function(i) {
-    d <- sqrt(rowSums((centroids - rep(karyotypes[i, ], each = nrow(centroids)))^2))
-    sum(sin(d / lambda)) / (pi * sqrt(nrow(centroids)))
-  }, numeric(1))
+  cached_file_digest(landscape_path(landscape_id), landscape_digest_cache)
 }
 
 prepare_initial_population <- function(final_path) {
@@ -195,7 +178,7 @@ run_task <- function(task) {
     write_rds_atomic(source$initial, initial_path)
   }
   seed <- 1200000L + as.integer(sub(".*_", "", task$landscape_id)) * 100000L + task$p1$p_index * 1000L + task$replicate_id * 100L + task$p2$p_index
-  raw <- run_alfak_abm(
+  raw <- alfakR::run_karyotype_abm(
     initial_population_r = stats::setNames(as.list(source$initial$counts), source$initial$tags),
     fitness_map_r = stats::setNames(list(), character(0)), p_missegregation = task$p2$p_mis,
     dt = dt, n_steps = n_steps, max_population_size = n_cells,
@@ -212,7 +195,7 @@ run_task <- function(task) {
   final_counts <- raw[[tail(names(raw), 1L)]]
   k <- do.call(rbind, strsplit(names(final_counts), ".", fixed = TRUE))
   storage.mode(k) <- "numeric"
-  final_fitness <- fitness_grf(k, source$landscape$centroids, source$landscape$lambda)
+  final_fitness <- grf_fitness(k, source$landscape$centroids, source$landscape$lambda)
   utils::write.csv(data.frame(karyotype = names(final_counts), count = as.numeric(final_counts), fitness = final_fitness), file.path(out_dir, "final_karyotypes.csv"), row.names = FALSE)
   saveRDS(list(landscape_id = task$landscape_id, p_mis_phase1 = task$p1$p_mis, p_mis_phase2 = task$p2$p_mis,
                replicate_id = task$replicate_id, seed = seed, n_steps = n_steps, source_final_path = source$final_path,
@@ -228,7 +211,7 @@ run_task <- function(task) {
 }
 
 safe_run_task <- function(task) tryCatch(run_task(task), error = function(e) data.frame(status = "failed", landscape_id = task$landscape_id, p1_index = task$p1$p_index, p2_index = task$p2$p_index, replicate_id = task$replicate_id, message = conditionMessage(e)))
-status <- if (.Platform$OS.type == "windows" || workers <= 1L) lapply(tasks, safe_run_task) else parallel::mclapply(tasks, safe_run_task, mc.cores = workers, mc.preschedule = FALSE)
+status <- parallel_lapply(tasks, safe_run_task, workers)
 status <- bind_status(status)
 suffix <- paste(
   if (is.na(landscape_index)) "all_landscapes" else sprintf("landscape_%02d", landscape_index),

@@ -14,9 +14,7 @@ Imports:
     Matrix,
     methods,
     quadprog,
-    Rcpp,
-    RSpectra,
-    tidyr
+    RSpectra
 LinkingTo: 
     Rcpp
 VignetteBuilder: knitr

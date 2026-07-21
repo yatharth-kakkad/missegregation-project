@@ -1,2 +1,8 @@
 .DS_Store
 outputs/diagnostics/
+.Rproj.user/
+.Rhistory
+.RData
+doc/
+Meta/
+*.Rcheck/
