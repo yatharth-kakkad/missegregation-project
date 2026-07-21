@@ -82,14 +82,14 @@ for(beta_val in misseg_rates) for(max_pop_val in abm_max_vec){
   ode1 <- predict_evo(lscape=landscape_df,p=beta_val,times=sim_times,x0=init,
                       prediction_type="ODE")
   ode1_df <- data.frame(time=sim_times,freq=ode1[,2],method="predict_evo_ODE",
-                        beta=beta_val,beta_lbl=paste0("β=",beta_val),
+                        beta=beta_val,beta_lbl=paste0("beta=",beta_val),
                         pop=max_pop_val,pop_lbl=paste0("Nmax=",max_pop_val),rep=max_pop_val)
   
   A <- get_A(kary_list,g,beta_val)
   ode2 <- deSolve::ode(y=init,func=chrmod,parms=list(A=A),times=sim_times)
   # Ensure the correct column is selected by name and then normalized
   ode2_df <- data.frame(time=sim_times,freq=ode2[,2]/rowSums(ode2[,2:3]),
-                        method="custom_ODE",beta=beta_val,beta_lbl=paste0("β=",beta_val),
+                        method="custom_ODE",beta=beta_val,beta_lbl=paste0("beta=",beta_val),
                         pop=max_pop_val,pop_lbl=paste0("Nmax=",max_pop_val),rep=max_pop_val)
   results[[idx]] <- rbind(ode1_df,ode2_df); idx <- idx+1
   
@@ -98,7 +98,7 @@ for(beta_val in misseg_rates) for(max_pop_val in abm_max_vec){
                        prediction_type="ABM",abm_pop_size=pop_size,
                        abm_delta_t=0.01,abm_max_pop=max_pop_val,abm_record_interval=100)
     results[[idx]] <- data.frame(time=sim_times,freq=unlist(abm[,2]),method="ABM",
-                                 beta=beta_val,beta_lbl=paste0("β=",beta_val),
+                                 beta=beta_val,beta_lbl=paste0("beta=",beta_val),
                                  pop=max_pop_val,pop_lbl=paste0("Nmax=",max_pop_val),
                                  rep=r_val) 
     idx <- idx+1 }

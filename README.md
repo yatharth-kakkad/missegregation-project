@@ -37,9 +37,9 @@ Rscript 03_bounded_grf_abm/03_run_bounded_grf_abm.R . <workers> [landscape_index
 Rscript 05_phase2_inferred_abm/05_run_phase2_inferred_abm.R . <workers> <landscape_index> <p_mis_phase1_index> <replicate_id> <p_mis_phase2_index>
 ```
 
-With the default `n_landscapes = 200`, phase 1 produces
-`200 * 20 * 10 = 40,000` ABM trajectories and phase 2 produces
-`200 * 20 * 10 * 20 = 800,000` ABM trajectories. Other landscape counts use
+With the production `n_landscapes = 20`, phase 1 produces
+`20 * 20 * 10 = 4,000` ABM trajectories and phase 2 produces
+`20 * 20 * 10 * 20 = 80,000` ABM trajectories. Other landscape counts use
 the same formulas.
 
 For local use, install the local package into the R library selected by
@@ -48,6 +48,9 @@ For local use, install the local package into the R library selected by
 ```sh
 R CMD INSTALL --preclean -l "$R_LIBS_USER" packages/alfakR
 ```
+
+The tested dependency versions are recorded in `renv.lock`; restore them with
+`renv::restore()` when an isolated project library is desired.
 
 For Slurm execution, dependency installation, task partitioning, restart
 behavior, and submission templates, follow [hpc/README.md](hpc/README.md).

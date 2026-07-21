@@ -102,7 +102,14 @@ provenance_matches <- function(previous, expected) {
   is.list(previous) && is.list(previous$provenance) && identical(previous$provenance, expected)
 }
 
-alfak_expected_provenance <- function(observation_path, nboot) {
+alfak_fit_seed <- function(phase, relative) {
+  bytes <- utf8ToInt(paste(phase, relative, sep = "/"))
+  modulus <- .Machine$integer.max - 1
+  hash <- Reduce(function(value, byte) (value * 131 + byte) %% modulus, bytes, init = 0)
+  as.integer(hash) + 1L
+}
+
+alfak_expected_provenance <- function(observation_path, nboot, fit_seed) {
   abm_pm <- read_abm_missegregation_rate(observation_path)
   list(
     fit_mode = alfak_fit_mode,
@@ -116,7 +123,9 @@ alfak_expected_provenance <- function(observation_path, nboot) {
     minobs_fallback_policy = alfak_minobs_fallback_policy,
     n0 = 1e4,
     nb = 1e4,
-    pm = abm_pm
+    pm = abm_pm,
+    fit_seed = as.integer(fit_seed),
+    rng_kind = RNGkind()
   )
 }
 
@@ -131,7 +140,7 @@ alfak_fit_paths <- function(observation_path, abm_root, out_root) {
   )
 }
 
-alfak_fit_completion_status <- function(observation_path, abm_root, out_root, nboot) {
+alfak_fit_completion_status <- function(observation_path, abm_root, out_root, nboot, phase) {
   paths <- alfak_fit_paths(observation_path, abm_root, out_root)
   if (!file.exists(paths$metadata_path)) {
     return(c(paths, list(complete = FALSE, reason = "missing_metadata")))
@@ -143,7 +152,8 @@ alfak_fit_completion_status <- function(observation_path, abm_root, out_root, nb
   if (inherits(previous, "error")) {
     return(c(paths, list(complete = FALSE, reason = paste0("invalid_metadata: ", conditionMessage(previous)))))
   }
-  expected <- tryCatch(alfak_expected_provenance(observation_path, nboot), error = function(e) e)
+  fit_seed <- alfak_fit_seed(phase, paths$relative)
+  expected <- tryCatch(alfak_expected_provenance(observation_path, nboot, fit_seed), error = function(e) e)
   if (inherits(expected, "error")) {
     return(c(paths, list(complete = FALSE, reason = paste0("invalid_expected_provenance: ", conditionMessage(expected)))))
   }
@@ -366,6 +376,27 @@ validate_phase2_grid_rows <- function(data, expected, label) {
   invisible(TRUE)
 }
 
+support_overlap_metrics <- function(phase1, phase2) {
+  shared <- intersect(phase1, phase2)
+  union_support <- union(phase1, phase2)
+  c(
+    phase1_nodes = length(phase1),
+    phase2_nodes = length(phase2),
+    shared_nodes = length(shared),
+    union_nodes = length(union_support),
+    phase1_only_nodes = length(setdiff(phase1, phase2)),
+    phase2_only_nodes = length(setdiff(phase2, phase1)),
+    jaccard = if (length(union_support)) length(shared) / length(union_support) else NA_real_,
+    phase1_retained = if (length(phase1)) length(shared) / length(phase1) else NA_real_,
+    phase2_inherited = if (length(phase2)) length(shared) / length(phase2) else NA_real_
+  )
+}
+
+centered_rmse <- function(x, y) {
+  if (!length(x) || length(x) != length(y) || any(!is.finite(x)) || any(!is.finite(y))) return(NA_real_)
+  sqrt(mean(((x - mean(x)) - (y - mean(y)))^2))
+}
+
 run_alfak_fit_batch <- function(project_dir, phase, args) {
   config <- switch(
     match.arg(phase, c("phase1", "phase2")),
@@ -423,8 +454,9 @@ run_alfak_fit_batch <- function(project_dir, phase, args) {
     relative <- sub(paste0("^", config$abm_root, "/"), "", dirname(path))
     out_dir <- file.path(config$out_root, relative)
     pm <- read_abm_missegregation_rate(path)
-    expected <- alfak_expected_provenance(path, nboot)
-    completion <- alfak_fit_completion_status(path, config$abm_root, config$out_root, nboot)
+    fit_seed <- alfak_fit_seed(phase, relative)
+    expected <- alfak_expected_provenance(path, nboot, fit_seed)
+    completion <- alfak_fit_completion_status(path, config$abm_root, config$out_root, nboot, phase)
     if (isTRUE(completion$complete)) {
       previous <- readRDS(completion$metadata_path)
       attempted <- previous$attempted_minobs %||% previous$minobs
@@ -434,6 +466,7 @@ run_alfak_fit_batch <- function(project_dir, phase, args) {
     }
     prepared <- prepare_observed_input(path)
     dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
+    set.seed(fit_seed)
     result <- fit_alfak_with_minobs_fallback(
       prepared$yi, outdir = out_dir, passage_times = prepared$passage_times,
       minobs_candidates = alfak_minobs_candidates, nboot = nboot, n0 = 1e4,
@@ -452,7 +485,8 @@ run_alfak_fit_batch <- function(project_dir, phase, args) {
       default_minobs = alfak_minobs, attempted_minobs = result$attempted_minobs,
       minobs_candidates = alfak_minobs_candidates, minobs_strategy = alfak_minobs_strategy,
       minobs_fallback_policy = alfak_minobs_fallback_policy, fallback_used = result$fallback_used,
-      fallback_attempts = result$attempts, n0 = 1e4, nb = 1e4, pm = pm, provenance = expected
+      fallback_attempts = result$attempts, n0 = 1e4, nb = 1e4, pm = pm,
+      fit_seed = fit_seed, rng_kind = expected$rng_kind, provenance = expected
     ), file.path(out_dir, "fit_metadata.rds"))
     data.frame(status = "completed", observation = relative, selected_minobs = result$selected_minobs,
                attempted_minobs = collapse_minobs_attempts(result$attempted_minobs), fallback_used = result$fallback_used)
