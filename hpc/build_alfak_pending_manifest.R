@@ -40,7 +40,7 @@ rows <- vector("list", length(observation_paths))
 complete <- logical(length(observation_paths))
 reasons <- character(length(observation_paths))
 for (i in seq_along(observation_paths)) {
-  status <- alfak_fit_completion_status(observation_paths[[i]], abm_root, out_root, nboot)
+  status <- alfak_fit_completion_status(observation_paths[[i]], abm_root, out_root, nboot, phase)
   complete[[i]] <- isTRUE(status$complete)
   reasons[[i]] <- status$reason
   if (!complete[[i]]) {

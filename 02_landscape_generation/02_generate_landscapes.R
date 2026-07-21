@@ -32,7 +32,7 @@ n_landscapes_arg <- arg_value(args, "n-landscapes")
 if (is.null(n_landscapes_arg) && length(args) >= 2L && !startsWith(args[[2L]], "--")) {
   n_landscapes_arg <- args[[2L]]
 }
-n_landscapes <- if (is.null(n_landscapes_arg)) 200L else parse_positive_integer(n_landscapes_arg, "n_landscapes")
+n_landscapes <- if (is.null(n_landscapes_arg)) 20L else parse_positive_integer(n_landscapes_arg, "n_landscapes")
 n_chromosomes <- 22L
 n_centroids <- 10L
 lambda_min <- 0.2

@@ -30,4 +30,7 @@ phase-2 inference. Full-support node, edge, component, and local-maximum
 readouts are reported for each inferred map. The original GRF is evaluated on
 the phase-1 support, phase-2 support, and their union; the full bounded
 22-dimensional GRF is not enumerated. Shared-node fitness fidelity is reported
-separately, alongside support overlap, retention, and phase-specific nodes.
+separately. Prediction-support, observed-trajectory-support, and frequent-fit
+support overlap are distinct outputs. The primary shared-node RMSE is centered
+within each inferred map so it measures shape rather than an arbitrary fitness
+offset; the uncentered value remains available as `phase1_phase2_shared_raw_rmse`.

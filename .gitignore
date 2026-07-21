@@ -6,3 +6,5 @@ outputs/diagnostics/
 doc/
 Meta/
 *.Rcheck/
+*.tar.gz
+/work/

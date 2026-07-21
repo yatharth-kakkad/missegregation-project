@@ -19,7 +19,7 @@ Generate the two shared prerequisites once:
 
 ```sh
 Rscript 01_reference_ploidy/01_derive_reference_ploidy.R "$PROJECT_DIR"
-Rscript 02_landscape_generation/02_generate_landscapes.R "$PROJECT_DIR" 200
+Rscript 02_landscape_generation/02_generate_landscapes.R "$PROJECT_DIR" 20
 ```
 
 The second command accepts the landscape count as its second argument. It

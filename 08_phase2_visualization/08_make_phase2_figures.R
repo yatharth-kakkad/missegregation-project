@@ -50,9 +50,9 @@ p_fidelity <- ggplot2::ggplot(metrics, ggplot2::aes(x = p_mis_phase1, y = p_mis_
   ggplot2::labs(x = expression(p[mis][1]), y = expression(p[mis][2]), fill = "Phase-1/2 shared\nSpearman") + ggplot2::theme_classic()
 ggplot2::ggsave(file.path(out_dir, "phase2_inference_fidelity_heatmap.png"), p_fidelity, width = 8, height = 7, dpi = 300)
 
-p_overlap <- ggplot2::ggplot(metrics, ggplot2::aes(x = p_mis_phase1, y = p_mis_phase2, fill = jaccard)) +
+p_overlap <- ggplot2::ggplot(metrics, ggplot2::aes(x = p_mis_phase1, y = p_mis_phase2, fill = observed_support_jaccard)) +
   ggplot2::stat_summary(fun = mean, geom = "tile") + ggplot2::scale_fill_viridis_c(limits = c(0, 1), na.value = "grey90") +
-  ggplot2::labs(x = expression(p[mis][1]), y = expression(p[mis][2]), fill = "Support\nJaccard") + ggplot2::theme_classic()
+  ggplot2::labs(x = expression(p[mis][1]), y = expression(p[mis][2]), fill = "Observed support\nJaccard") + ggplot2::theme_classic()
 ggplot2::ggsave(file.path(out_dir, "phase2_support_overlap_heatmap.png"), p_overlap, width = 8, height = 7, dpi = 300)
 
 phase1_truth <- metrics[!duplicated(metrics[c("landscape_id", "p1_dir", "replicate_id")]), ]

@@ -182,7 +182,7 @@ double grf_fitness(const std::vector<int>& cn,
     acc += std::sin(std::sqrt(d2) / lambda);
   }
   
-  double fitness_scalar = 1/(3.14159*sqrt(centroids.size()));
+  double fitness_scalar = 1/(std::acos(-1.0)*sqrt(centroids.size()));
   
   return acc*fitness_scalar;                                       // can be <0, leave as is
 }
@@ -346,11 +346,11 @@ Rcpp::List run_karyotype_abm(
   }
 
   // ---------------------------------------------------------------------------
-  // Dimension‑sanity: derive or verify n_chr_types_sim in GRF mode
+  // Dimension sanity: derive or verify n_chr_types_sim in GRF mode
   if(use_grf){
     const int K = static_cast<int>(grf_centroids.ncol());
     if(n_chr_types_sim == -1){
-      n_chr_types_sim = K;                         // no dimension yet → take GRF’s K
+      n_chr_types_sim = K;                         // no dimension yet; take the GRF K
     }else if(n_chr_types_sim != K){
       Rcpp::stop("Dimension mismatch: initial data use %d chromosome types, "
                    "but GRF centroids have %d columns.", n_chr_types_sim, K);
