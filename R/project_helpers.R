@@ -18,6 +18,44 @@ object_digest <- function(x) {
   file_digest(path)
 }
 
+cached_file_digest <- function(path, cache) {
+  if (!exists(path, envir = cache, inherits = FALSE)) {
+    assign(path, file_digest(path), envir = cache)
+  }
+  get(path, envir = cache, inherits = FALSE)
+}
+
+grf_fitness <- function(karyotypes, centroids, lambda) {
+  karyotypes <- as.matrix(karyotypes)
+  vapply(seq_len(nrow(karyotypes)), function(i) {
+    distance <- sqrt(rowSums((centroids - rep(karyotypes[i, ], each = nrow(centroids)))^2))
+    sum(sin(distance / lambda)) / (pi * sqrt(nrow(centroids)))
+  }, numeric(1))
+}
+
+read_reference_bounds <- function(project_dir) {
+  reference <- readRDS(file.path(project_dir, "data", "reference_ploidy", "reference_ploidy.rds"))
+  bounds <- reference$bound_profile
+  bounds$lower_copy_number <- pmax(1L, as.integer(bounds$lower_copy_number))
+  bounds$upper_copy_number <- as.integer(bounds$upper_copy_number)
+  if (any(bounds$upper_copy_number < bounds$lower_copy_number)) {
+    stop("Reference copy-number bounds have upper_copy_number < lower_copy_number after enforcing min copy 1.", call. = FALSE)
+  }
+  list(
+    reference = reference,
+    reference_digest = object_digest(reference),
+    bounds = bounds,
+    bounds_digest = object_digest(bounds),
+    lower = bounds$lower_copy_number,
+    upper = bounds$upper_copy_number
+  )
+}
+
+parallel_lapply <- function(x, fn, workers) {
+  if (.Platform$OS.type == "windows" || workers <= 1L) lapply(x, fn) else
+    parallel::mclapply(x, fn, mc.cores = workers, mc.preschedule = FALSE)
+}
+
 write_rds_atomic <- function(object, path) {
   dir.create(dirname(path), recursive = TRUE, showWarnings = FALSE)
   tmp <- tempfile(paste0(basename(path), "_"), tmpdir = dirname(path))
@@ -82,12 +120,8 @@ alfak_expected_provenance <- function(observation_path, nboot) {
   )
 }
 
-alfak_relative_observation_dir <- function(observation_path, abm_root) {
-  sub(paste0("^", abm_root, "/"), "", dirname(observation_path))
-}
-
 alfak_fit_paths <- function(observation_path, abm_root, out_root) {
-  relative <- alfak_relative_observation_dir(observation_path, abm_root)
+  relative <- sub(paste0("^", abm_root, "/"), "", dirname(observation_path))
   out_dir <- file.path(out_root, relative)
   list(
     relative = relative,
@@ -272,11 +306,6 @@ read_abm_missegregation_rate <- function(observation_path) {
   rate
 }
 
-run_alfak_abm <- function(...) {
-  fn <- get("run_karyotype_abm", envir = asNamespace("alfakR"), inherits = FALSE)
-  fn(...)
-}
-
 bind_status <- function(rows) {
   columns <- unique(unlist(lapply(rows, names), use.names = FALSE))
   do.call(rbind, lapply(rows, function(x) {
@@ -336,3 +365,108 @@ validate_phase2_grid_rows <- function(data, expected, label) {
   }
   invisible(TRUE)
 }
+
+run_alfak_fit_batch <- function(project_dir, phase, args) {
+  config <- switch(
+    match.arg(phase, c("phase1", "phase2")),
+    phase1 = list(
+      abm_root = file.path(project_dir, "outputs", "bounded_grf"),
+      out_root = file.path(project_dir, "outputs", "alfak_inference"),
+      pattern = c("landscape_*", "p_mis_*", "replicate_*", "abm_observations.rds"),
+      missing = "No ABM observation files found. Run step 03 first.", digits = 5L
+    ),
+    phase2 = list(
+      abm_root = file.path(project_dir, "outputs", "phase2_abm"),
+      out_root = file.path(project_dir, "outputs", "phase2_alfak_inference"),
+      pattern = c("landscape_*", "p_mis_*", "replicate_*", "p_mis_*", "abm_observations.rds"),
+      missing = "No phase-2 observations found. Run phase-2 ABM first.", digits = 6L
+    )
+  )
+  workers <- if (length(args) >= 2L) as.integer(args[[2L]]) else 1L
+  nboot <- if (length(args) >= 3L) as.integer(args[[3L]]) else 45L
+  fit_start <- if (length(args) >= 4L) as.integer(args[[4L]]) else NA_integer_
+  fit_count <- if (length(args) >= 5L) as.integer(args[[5L]]) else 1L
+  manifest_path <- if (length(args) >= 6L && nzchar(args[[6L]])) normalizePath(args[[6L]], mustWork = FALSE) else NA_character_
+  if (phase == "phase1") {
+    if (!is.finite(workers) || workers < 1L) stop("`workers` must be a positive integer.", call. = FALSE)
+    if (!is.na(fit_start) && (!is.finite(fit_start) || fit_start < 1L)) stop("`fit_start` must be a positive integer.", call. = FALSE)
+    if (!is.finite(fit_count) || fit_count < 1L) stop("`fit_count` must be a positive integer.", call. = FALSE)
+  } else if (!is.finite(workers) || workers < 1L || !is.finite(nboot) || nboot < 1L) {
+    stop("Invalid workers or nboot.", call. = FALSE)
+  }
+  if (!is.na(manifest_path) && !file.exists(manifest_path)) stop("ALFAK manifest does not exist: ", manifest_path, call. = FALSE)
+
+  load_project_alfak(project_dir)
+  dir.create(config$out_root, recursive = TRUE, showWarnings = FALSE)
+  observation_paths <- sort(Sys.glob(do.call(file.path, c(list(config$abm_root), as.list(config$pattern)))))
+  if (!length(observation_paths)) stop(config$missing, call. = FALSE)
+  if (!is.na(manifest_path)) {
+    manifest <- read.csv(manifest_path, stringsAsFactors = FALSE)
+    if (!all(c("observation_path", "relative") %in% names(manifest))) stop("Invalid ALFAK manifest: ", manifest_path, call. = FALSE)
+    if (!nrow(manifest)) stop("ALFAK manifest has no pending fits: ", manifest_path, call. = FALSE)
+    observation_paths <- manifest$observation_path
+    missing <- observation_paths[!file.exists(observation_paths)]
+    if (length(missing)) stop("ALFAK manifest references missing observation file(s); first missing: ", missing[[1L]], call. = FALSE)
+    if (is.na(fit_start)) fit_start <- 1L
+  }
+  if (!is.na(fit_start)) {
+    if (phase == "phase1") {
+      label <- if (is.na(manifest_path)) "ABM observations" else "manifest rows"
+      if (fit_start > length(observation_paths)) stop("`fit_start` exceeds the number of ", label, ".", call. = FALSE)
+    } else if (!is.finite(fit_start) || fit_start < 1L || fit_start > length(observation_paths) || !is.finite(fit_count) || fit_count < 1L) {
+      stop(if (is.na(manifest_path)) "Invalid phase-2 fit range." else "Invalid phase-2 manifest fit range.", call. = FALSE)
+    }
+    observation_paths <- observation_paths[seq.int(fit_start, min(length(observation_paths), fit_start + fit_count - 1L))]
+  }
+
+  fit_one <- function(path) {
+    relative <- sub(paste0("^", config$abm_root, "/"), "", dirname(path))
+    out_dir <- file.path(config$out_root, relative)
+    pm <- read_abm_missegregation_rate(path)
+    expected <- alfak_expected_provenance(path, nboot)
+    completion <- alfak_fit_completion_status(path, config$abm_root, config$out_root, nboot)
+    if (isTRUE(completion$complete)) {
+      previous <- readRDS(completion$metadata_path)
+      attempted <- previous$attempted_minobs %||% previous$minobs
+      selected <- previous$selected_minobs %||% previous$minobs
+      return(data.frame(status = "skipped", observation = relative, selected_minobs = selected,
+                        attempted_minobs = collapse_minobs_attempts(attempted), fallback_used = isTRUE(previous$fallback_used)))
+    }
+    prepared <- prepare_observed_input(path)
+    dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
+    result <- fit_alfak_with_minobs_fallback(
+      prepared$yi, outdir = out_dir, passage_times = prepared$passage_times,
+      minobs_candidates = alfak_minobs_candidates, nboot = nboot, n0 = 1e4,
+      nb = 1e4, pm = pm, landscape_data_output = FALSE
+    )
+    if (!result$success) {
+      return(data.frame(status = "failed", observation = relative, selected_minobs = NA_integer_,
+                        attempted_minobs = collapse_minobs_attempts(result$attempted_minobs),
+                        fallback_used = result$fallback_used, message = result$message))
+    }
+    saveRDS(list(
+      observation_path = path, fit_mode = prepared$fit_mode,
+      n_observed_karyotypes = length(prepared$observed_karyotypes), observed_karyotypes = prepared$observed_karyotypes,
+      nboot = nboot, observation_steps = prepared$observation_steps, karyotype_selection = prepared$karyotype_selection,
+      passage_times = prepared$passage_times, minobs = result$selected_minobs, selected_minobs = result$selected_minobs,
+      default_minobs = alfak_minobs, attempted_minobs = result$attempted_minobs,
+      minobs_candidates = alfak_minobs_candidates, minobs_strategy = alfak_minobs_strategy,
+      minobs_fallback_policy = alfak_minobs_fallback_policy, fallback_used = result$fallback_used,
+      fallback_attempts = result$attempts, n0 = 1e4, nb = 1e4, pm = pm, provenance = expected
+    ), file.path(out_dir, "fit_metadata.rds"))
+    data.frame(status = "completed", observation = relative, selected_minobs = result$selected_minobs,
+               attempted_minobs = collapse_minobs_attempts(result$attempted_minobs), fallback_used = result$fallback_used)
+  }
+  safe_fit <- function(path) tryCatch(fit_one(path), error = function(e) data.frame(
+    status = "failed", observation = sub(paste0("^", config$abm_root, "/"), "", dirname(path)), message = conditionMessage(e)
+  ))
+  status <- bind_status(parallel_lapply(observation_paths, safe_fit, workers))
+  end <- fit_start + length(observation_paths) - 1L
+  format_range <- function(prefix) sprintf(paste0(prefix, "_%0", config$digits, "d_%0", config$digits, "d.csv"), fit_start, end)
+  name <- if (!is.na(manifest_path)) format_range("fit_status_manifest") else if (is.na(fit_start)) "fit_status.csv" else format_range("fit_status")
+  utils::write.csv(status, file.path(config$out_root, name), row.names = FALSE)
+  if (any(status$status == "failed")) quit(status = 1L)
+  invisible(status)
+}
+
+`%||%` <- function(x, y) if (is.null(x)) y else x

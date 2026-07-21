@@ -118,17 +118,13 @@ if (!is.na(replicate_filter) && (!is.finite(replicate_filter) || replicate_filte
 
 invisible(profile_step("load_reference_inputs", {
   landscape_dir <- file.path(project_dir, "data", "landscapes")
-  reference <- readRDS(file.path(project_dir, "data", "reference_ploidy", "reference_ploidy.rds"))
-  reference_digest <- object_digest(reference)
-  bound_profile <- reference$bound_profile
-  bound_profile$lower_copy_number <- pmax(1L, as.integer(bound_profile$lower_copy_number))
-  bound_profile$upper_copy_number <- as.integer(bound_profile$upper_copy_number)
-  if (any(bound_profile$upper_copy_number < bound_profile$lower_copy_number)) {
-    stop("Reference copy-number bounds have upper_copy_number < lower_copy_number after enforcing min copy 1.", call. = FALSE)
-  }
-  bound_profile_digest <- object_digest(bound_profile)
-  lower_copy_numbers <- bound_profile$lower_copy_number
-  upper_copy_numbers <- bound_profile$upper_copy_number
+  reference_inputs <- read_reference_bounds(project_dir)
+  reference <- reference_inputs$reference
+  reference_digest <- reference_inputs$reference_digest
+  bound_profile <- reference_inputs$bounds
+  bound_profile_digest <- reference_inputs$bounds_digest
+  lower_copy_numbers <- reference_inputs$lower
+  upper_copy_numbers <- reference_inputs$upper
   reference_mean_ploidy <- reference$reference_mean_ploidy
   arm_loci <- readRDS(file.path(project_dir, "data", "salehi_reference", "raw", "arm_loci.Rds"))
   length_table <- aggregate(end ~ chrom, data = subset(arm_loci, chrom %in% as.character(1:22)), FUN = max)
@@ -159,19 +155,7 @@ model_version <- "bounded_grf_v7_alfak_x0_initialization_culling_cap_no_diploid_
 landscape_digest_cache <- new.env(parent = emptyenv())
 
 landscape_digest <- function(landscape_id) {
-  if (!exists(landscape_id, envir = landscape_digest_cache, inherits = FALSE)) {
-    assign(landscape_id, file_digest(file.path(landscape_dir, paste0(landscape_id, ".rds"))),
-           envir = landscape_digest_cache)
-  }
-  get(landscape_id, envir = landscape_digest_cache, inherits = FALSE)
-}
-
-fitness_grf <- function(karyotypes, centroids, lambda) {
-  karyotypes <- as.matrix(karyotypes)
-  vapply(seq_len(nrow(karyotypes)), function(i) {
-    d <- sqrt(rowSums((centroids - rep(karyotypes[i, ], each = nrow(centroids)))^2))
-    sum(sin(d / lambda)) / (pi * sqrt(nrow(centroids)))
-  }, numeric(1))
+  cached_file_digest(file.path(landscape_dir, paste0(landscape_id, ".rds")), landscape_digest_cache)
 }
 
 weighted_ploidy <- function(karyotypes) {
@@ -199,7 +183,7 @@ sample_initial_fq <- function(landscape, n_fq, seed, burnin = 1000L, thin = 20L,
   score <- function(x) {
     if (abs(weighted_ploidy(matrix(x, nrow = 1L)) - reference_mean_ploidy) > ploidy_band) return(0)
     if (identical(paste(x, collapse = "."), diploid_tag)) return(0)
-    f <- fitness_grf(matrix(x, nrow = 1L), landscape$centroids, landscape$lambda)[[1L]]
+    f <- grf_fitness(matrix(x, nrow = 1L), landscape$centroids, landscape$lambda)[[1L]]
     max(f, .Machine$double.eps) * exp(-0.5 * ((weighted_ploidy(matrix(x, nrow = 1L)) - reference_mean_ploidy) / ploidy_sd)^2)
   }
   current_score <- score(state)
@@ -284,7 +268,7 @@ estimate_peak_reference <- function(landscape, seed, n_draws = 100000L) {
   draws <- sapply(seq_len(landscape$n_chromosomes), function(i) {
     sample.int(upper_copy_numbers[[i]] - lower_copy_numbers[[i]] + 1L, n_draws, replace = TRUE) + lower_copy_numbers[[i]] - 1L
   })
-  max(fitness_grf(draws, landscape$centroids, landscape$lambda))
+  max(grf_fitness(draws, landscape$centroids, landscape$lambda))
 }
 
 state_summary <- function(counts, landscape, peak_threshold) {
@@ -293,7 +277,7 @@ state_summary <- function(counts, landscape, peak_threshold) {
   }
   k <- do.call(rbind, strsplit(names(counts), ".", fixed = TRUE))
   storage.mode(k) <- "numeric"
-  fit <- fitness_grf(k, landscape$centroids, landscape$lambda)
+  fit <- grf_fitness(k, landscape$centroids, landscape$lambda)
   population <- sum(counts)
   peak_cells <- sum(counts[fit >= peak_threshold])
   data.frame(population = population, diversity = sum(counts > 0), peak_cells = peak_cells,
@@ -355,7 +339,7 @@ write_initial_population <- function(landscape, results_landscape_dir) {
   storage.mode(candidate_k) <- "numeric"
   candidate_fitness <- profile_step(
     "initial_population/score_candidates",
-    fitness_grf(candidate_k, landscape$centroids, landscape$lambda),
+    grf_fitness(candidate_k, landscape$centroids, landscape$lambda),
     task = profile_task
   )
   candidate_counts <- allocated$allocated_counts[candidates$karyotype]
@@ -374,7 +358,7 @@ write_initial_population <- function(landscape, results_landscape_dir) {
   storage.mode(k) <- "numeric"
   fitness <- profile_step(
     "initial_population/score_allocated_population",
-    fitness_grf(k, landscape$centroids, landscape$lambda),
+    grf_fitness(k, landscape$centroids, landscape$lambda),
     task = profile_task
   )
   profile_step(
@@ -577,7 +561,7 @@ run_task <- function(task) {
   seed <- 910000L + as.integer(sub(".*_", "", task$landscape_id)) * 1000L + task$p_index * 10L + task$replicate_id
   raw <- profile_step(
     "task/run_alfak_abm",
-    run_alfak_abm(
+    alfakR::run_karyotype_abm(
       initial_population_r = as.list(initial_counts),
       fitness_map_r = stats::setNames(list(), character(0)),
       p_missegregation = task$p_mis,
@@ -613,7 +597,7 @@ run_task <- function(task) {
   final_counts <- raw[[tail(names(raw), 1L)]]
   k <- do.call(rbind, strsplit(names(final_counts), ".", fixed = TRUE))
   storage.mode(k) <- "numeric"
-  final_fitness <- profile_step("task/score_final_population", fitness_grf(k, landscape$centroids, landscape$lambda), task = task)
+  final_fitness <- profile_step("task/score_final_population", grf_fitness(k, landscape$centroids, landscape$lambda), task = task)
   profile_step(
     "task/write_final_karyotypes",
     utils::write.csv(data.frame(karyotype = names(final_counts), count = as.numeric(final_counts), fitness = final_fitness,
@@ -648,12 +632,7 @@ run_task_safely <- function(task) {
     p_mis = task$p_mis, replicate_id = task$replicate_id, message = conditionMessage(e)
   ))
 }
-status <- if (.Platform$OS.type == "windows" || workers <= 1L) {
-  lapply(tasks, run_task_safely)
-} else {
-  parallel::mclapply(tasks, run_task_safely,
-                     mc.cores = workers, mc.preschedule = FALSE)
-}
+status <- parallel_lapply(tasks, run_task_safely, workers)
 status <- bind_status(status)
 status_path <- if (is.na(landscape_index) && is.na(p_index_filter) && is.na(replicate_filter)) {
   file.path(results_dir, "run_status.csv")

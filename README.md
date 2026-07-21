@@ -60,4 +60,3 @@ behavior, and submission templates, follow [hpc/README.md](hpc/README.md).
   excluded from the current workflow.
 - `packages/alfakR/`: local package compiled on the target HPC.
 - `docs/`: paper and workflow notes.
-- `archive/`: upstream ALFA-K reference repository and deferred future-work protocol; neither is executable.

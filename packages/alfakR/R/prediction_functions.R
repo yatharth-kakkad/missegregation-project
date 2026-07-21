@@ -8,41 +8,10 @@
 # 1. Karyotype String Parsing and Utility Functions
 # -------------------------------------------------------------
 
-#' Parse Karyotype Strings to Integer Matrix (Internal)
-#'
-#' Converts a character vector of karyotype strings (e.g., "2.2.1...")
-#' into an integer matrix. All strings must represent karyotypes with the
-#' same number of chromosome types. The number of types is inferred from
-#' the first string.
-#'
-#' @param kvec Character vector of karyotype strings.
-#' @return An integer matrix (N_karyotypes x N_chromosome_types).
-#' @keywords internal
-#' @noRd
-parse_karyotypes <- function(kvec) {
-  parse_karyotype_ids(kvec)
-}
-
-#' Convert Integer Vector Karyotype to String Tag (Internal)
-#' @param v Integer vector representing a karyotype.
-#' @return A single string representation (e.g., "2.2.1...").
-#' @keywords internal
-#' @noRd
-vec_to_tag <- function(v) {
-  paste(v, collapse = ".")
-}
-
 validate_finite_numeric_vector <- function(x, name, allow_empty = FALSE) {
   if (!is.numeric(x) || (!allow_empty && length(x) == 0) || any(!is.finite(x))) {
     qualifier <- if (allow_empty) "a numeric vector containing only finite values" else "a non-empty numeric vector containing only finite values"
     stop(sprintf("`%s` must be %s.", name, qualifier), call. = FALSE)
-  }
-  invisible(NULL)
-}
-
-validate_scalar_finite_number <- function(x, name) {
-  if (!is.numeric(x) || length(x) != 1 || !is.finite(x)) {
-    stop(sprintf("`%s` must be a single finite numeric value.", name), call. = FALSE)
   }
   invisible(NULL)
 }
@@ -61,22 +30,6 @@ validate_times_vector <- function(times, name = "times", non_negative = FALSE) {
   }
   if (non_negative && any(times < 0)) {
     stop(sprintf("`%s` must contain only non-negative timepoints for ABM simulation.", name), call. = FALSE)
-  }
-  invisible(NULL)
-}
-
-validate_integerish_scalar <- function(x, name, min_value = NULL, allow_zero = FALSE) {
-  if (!is.numeric(x) || length(x) != 1 || !is.finite(x) || x != floor(x)) {
-    stop(sprintf("`%s` must be a single finite integer-like value.", name), call. = FALSE)
-  }
-  if (!is.null(min_value)) {
-    if (allow_zero) {
-      if (x < min_value) {
-        stop(sprintf("`%s` must be >= %s.", name, format(min_value, trim = TRUE)), call. = FALSE)
-      }
-    } else if (x <= min_value) {
-      stop(sprintf("`%s` must be > %s.", name, format(min_value, trim = TRUE)), call. = FALSE)
-    }
   }
   invisible(NULL)
 }
@@ -185,6 +138,54 @@ prepare_abm_initial_population <- function(x0, abm_pop_size) {
     stop("Initial population for ABM is zero after filtering zero counts.", call. = FALSE)
   }
   initial_pop_list
+}
+
+validate_landscape <- function(lscape) {
+  if (!is.data.frame(lscape) || !all(c("k", "mean") %in% names(lscape))) {
+    stop("'lscape' must be a data.frame with columns 'k' and 'mean'.", call. = FALSE)
+  }
+  if (!is.character(lscape$k) || !length(lscape$k)) stop("'lscape$k' must be a non-empty character vector.", call. = FALSE)
+  if (anyDuplicated(lscape$k)) stop("'lscape$k' must contain unique karyotype strings.", call. = FALSE)
+  validate_finite_numeric_vector(lscape$mean, "lscape$mean")
+  if (length(lscape$mean) != length(lscape$k)) stop("'lscape$mean' must have the same length as 'lscape$k'.", call. = FALSE)
+  parse_karyotype_ids(lscape$k)
+  invisible(NULL)
+}
+
+prepare_abm_run <- function(p, times, x0, abm_pop_size, abm_delta_t, abm_max_pop,
+                            abm_culling_survival, abm_record_interval, abm_seed,
+                            expected_names = NULL, expected_dim = NULL) {
+  validate_probability_closed(p, "p")
+  validate_times_vector(times, non_negative = TRUE)
+  validate_named_frequency_vector(x0, expected_names = expected_names, expected_dim = expected_dim)
+  validate_cpp_integerish_scalar(abm_pop_size, "abm_pop_size", min_value = 1, target = "long long")
+  validate_positive_finite(abm_delta_t, "abm_delta_t")
+  validate_cpp_integerish_scalar(abm_max_pop, "abm_max_pop", target = "long long")
+  validate_probability_closed(abm_culling_survival, "abm_culling_survival")
+  validate_cpp_integerish_scalar(abm_record_interval, "abm_record_interval", min_value = 1, allow_negative_one = TRUE, target = "int")
+  if (abm_record_interval == 0) stop("`abm_record_interval` must not be zero.", call. = FALSE)
+  validate_cpp_integerish_scalar(abm_seed, "abm_seed", min_value = 0, allow_negative_one = TRUE, target = "int")
+  if (!is.null(expected_names)) x0 <- x0[expected_names]
+  requested_steps <- abm_times_to_steps(times, abm_delta_t)
+  steps <- max(requested_steps)
+  if (steps > 1e7) warning("ABM simulation requires a very large number of steps; check `times` and `abm_delta_t`.", call. = FALSE)
+  if (!is.finite(steps) || steps < 0 || steps > .Machine$integer.max) stop("Computed number of ABM steps exceeds the supported integer range.", call. = FALSE)
+  list(
+    initial_population = prepare_abm_initial_population(x0, abm_pop_size),
+    x0 = x0, requested_steps = requested_steps, steps = as.integer(steps),
+    record_interval = resolve_abm_record_interval(requested_steps, steps, abm_record_interval)
+  )
+}
+
+run_abm_cpp <- function(run, fitness_map, p, abm_delta_t, abm_max_pop,
+                        abm_culling_survival, abm_seed, centroids, lambda) {
+  run_karyotype_abm(
+    initial_population_r = run$initial_population, fitness_map_r = fitness_map,
+    p_missegregation = p, dt = abm_delta_t, n_steps = run$steps,
+    max_population_size = abm_max_pop, culling_survival_fraction = abm_culling_survival,
+    record_interval = run$record_interval, seed = as.integer(abm_seed),
+    grf_centroids = centroids, grf_lambda = lambda
+  )
 }
 
 abm_cpp_results_to_wide <- function(cpp_results, requested_steps, requested_times, known_karyotypes,
@@ -386,69 +387,19 @@ run_ode_simulation <- function(lscape, p, times, x0, ode_method,Nmax=Inf) {
 run_abm_simulation <- function(lscape, p, times, x0, abm_pop_size, abm_delta_t,
                                abm_max_pop, abm_culling_survival,
                                abm_record_interval, abm_seed) {
-  
   message("Setting up ABM simulation...")
-  if (!is.data.frame(lscape) || !all(c("k", "mean") %in% names(lscape))) {
-    stop("'lscape' must be a data.frame with columns 'k' and 'mean'.", call. = FALSE)
-  }
-  if (!is.character(lscape$k) || length(lscape$k) == 0) {
-    stop("'lscape$k' must be a non-empty character vector.", call. = FALSE)
-  }
-  if (anyDuplicated(lscape$k)) {
-    stop("'lscape$k' must contain unique karyotype strings.", call. = FALSE)
-  }
-  validate_finite_numeric_vector(lscape$mean, "lscape$mean")
-  if (length(lscape$mean) != length(lscape$k)) {
-    stop("'lscape$mean' must have the same length as 'lscape$k'.", call. = FALSE)
-  }
-  parse_karyotypes(lscape$k)
-  validate_probability_closed(p, "p")
-  validate_times_vector(times, non_negative = TRUE)
-  validate_named_frequency_vector(x0, expected_names = lscape$k)
-  validate_cpp_integerish_scalar(abm_pop_size, "abm_pop_size", min_value = 1, target = "long long")
-  validate_positive_finite(abm_delta_t, "abm_delta_t")
-  validate_cpp_integerish_scalar(abm_max_pop, "abm_max_pop", target = "long long")
-  validate_probability_closed(abm_culling_survival, "abm_culling_survival")
-  validate_cpp_integerish_scalar(abm_record_interval, "abm_record_interval",
-                                 min_value = 1, allow_negative_one = TRUE, target = "int")
-  if (abm_record_interval == 0) {
-    stop("`abm_record_interval` must not be zero.", call. = FALSE)
-  }
-  validate_cpp_integerish_scalar(abm_seed, "abm_seed", min_value = 0, allow_negative_one = TRUE, target = "int")
-
-  initial_pop_list <- prepare_abm_initial_population(x0, abm_pop_size)
-  
+  run <- prepare_abm_run(
+    p, times, x0, abm_pop_size, abm_delta_t, abm_max_pop,
+    abm_culling_survival, abm_record_interval, abm_seed,
+    expected_names = lscape$k
+  )
   fitness_map_list <- stats::setNames(as.list(lscape$mean), lscape$k)
-  
-  requested_steps <- abm_times_to_steps(times, abm_delta_t)
-  max_time <- max(times, na.rm = TRUE)
-  num_steps <- max(requested_steps)
-  if (!is.finite(num_steps) || num_steps < 0) stop("Number of ABM steps is invalid (max_time / abm_delta_t). Check 'times' and 'abm_delta_t'.", call. = FALSE)
-  if (num_steps > 1e7) {
-    warning("ABM simulation requires a very large number of steps; check `times` and `abm_delta_t`.", call. = FALSE)
-  }
-  if (num_steps > .Machine$integer.max) {
-    stop("Computed number of ABM steps exceeds the supported integer range.", call. = FALSE)
-  }
-  effective_record_interval <- resolve_abm_record_interval(requested_steps, num_steps, abm_record_interval)
-  
-  message(sprintf("Starting ABM simulation for %d steps (up to time %.2f)...", num_steps, max_time))
+  message(sprintf("Starting ABM simulation for %d steps (up to time %.2f)...", run$steps, max(times)))
   sim_results_list_cpp <- tryCatch(
-    run_karyotype_abm(
-      initial_population_r = initial_pop_list,
-      fitness_map_r        = fitness_map_list,
-      p_missegregation     = p,
-      dt                   = abm_delta_t,
-      n_steps              = as.integer(num_steps),
-      max_population_size  = abm_max_pop,
-      culling_survival_fraction = abm_culling_survival,
-      record_interval      = effective_record_interval,
-      seed                 = as.integer(abm_seed),
-      grf_centroids        = matrix(numeric(0), nrow = 0, ncol = 0), # CORRECT R equivalent
-      grf_lambda           = NA_real_                                # R equivalent
-    ), error = function(e) {
-      # It's useful to see the full error structure from Rcpp if possible
-      print(e) # print the full error object
+    run_abm_cpp(run, fitness_map_list, p, abm_delta_t, abm_max_pop,
+                abm_culling_survival, abm_seed, matrix(numeric(0), 0, 0), NA_real_),
+    error = function(e) {
+      print(e)
       stop("Error during run_karyotype_abm (C++ call) execution: ", e$message, call. = FALSE)
     }
   )
@@ -459,18 +410,18 @@ run_abm_simulation <- function(lscape, p, times, x0, abm_pop_size, abm_delta_t,
     warning("ABM simulation returned no results from C++.", call. = FALSE)
     return(abm_cpp_results_to_wide(
       cpp_results = list(),
-      requested_steps = requested_steps,
+      requested_steps = run$requested_steps,
       requested_times = times,
-      known_karyotypes = names(x0),
+      known_karyotypes = names(run$x0),
       normalize_counts = TRUE,
       source_label = "ABM"
     ))
   }
   abm_cpp_results_to_wide(
     cpp_results = sim_results_list_cpp,
-    requested_steps = requested_steps,
+    requested_steps = run$requested_steps,
     requested_times = times,
-    known_karyotypes = names(x0),
+    known_karyotypes = names(run$x0),
     normalize_counts = TRUE,
     source_label = "ABM"
   )
@@ -564,61 +515,22 @@ predict_evo <- function(lscape, p, times, x0, prediction_type = "ODE",
                         abm_pop_size = 1e4, abm_delta_t = 0.1, abm_max_pop = 1e7,
                         abm_culling_survival = 0.1, abm_record_interval = 10,
                         abm_seed = -1) {
-  
-  # --- Input Validation ---
-  if (!is.data.frame(lscape) || !all(c("k", "mean") %in% names(lscape))) {
-    stop("'lscape' must be a data.frame with columns 'k' (karyotype strings) and 'mean' (fitness).", call. = FALSE)
-  }
-  if (!is.character(lscape$k) || length(lscape$k) == 0) {
-    stop("'lscape$k' must be a non-empty character vector.", call. = FALSE)
-  }
-  if (anyDuplicated(lscape$k)) {
-    stop("'lscape$k' contains duplicate karyotype strings. Please provide unique karyotypes in lscape.", call. = FALSE)
-  }
-  validate_finite_numeric_vector(lscape$mean, "lscape$mean")
+  validate_landscape(lscape)
   if (length(x0) != nrow(lscape)) {
     stop("Length of 'x0' must match the number of rows (karyotypes) in 'lscape'.", call. = FALSE)
   }
-  validate_probability_closed(p, "p")
-  validate_times_vector(times)
-  validate_named_frequency_vector(x0, expected_names = lscape$k)
-  parse_karyotypes(lscape$k)
-  # Reorder x0 to match lscape$k order for consistency downstream
-  x0 <- x0[lscape$k] 
-  if(anyNA(x0)){ # Check after reordering if any names in lscape$k were not in original x0 names
-    stop("Mismatch between names(x0) and lscape$k led to NAs after reordering x0. Ensure all lscape$k are in names(x0).", call. = FALSE)
-  }
-  
   if (!(prediction_type %in% c("ODE", "ABM"))) stop("'prediction_type' must be either 'ODE' or 'ABM'.", call. = FALSE)
-  
-  result_df <- NULL 
   if (prediction_type == "ODE") {
-    result_df <- run_ode_simulation(lscape = lscape, p = p, times = times, x0 = x0, ode_method = ode_method,Nmax=Nmax)
-  } else if (prediction_type == "ABM") {
-    # ABM specific parameter validation
-    validate_times_vector(times, non_negative = TRUE)
-    validate_cpp_integerish_scalar(abm_pop_size, "abm_pop_size", min_value = 1, target = "long long")
-    validate_positive_finite(abm_delta_t, "abm_delta_t")
-    validate_cpp_integerish_scalar(abm_max_pop, "abm_max_pop", target = "long long")
-    validate_probability_closed(abm_culling_survival, "abm_culling_survival")
-    validate_cpp_integerish_scalar(abm_record_interval, "abm_record_interval",
-                                   min_value = 1, allow_negative_one = TRUE, target = "int")
-    if (abm_record_interval == 0) {
-      stop("'abm_record_interval' must not be zero.", call. = FALSE)
-    }
-    validate_cpp_integerish_scalar(abm_seed, "abm_seed", min_value = 0, allow_negative_one = TRUE, target = "int")
-    
-    result_df <- run_abm_simulation(lscape = lscape, p = p, times = times, x0 = x0,
-                                    abm_pop_size = abm_pop_size, abm_delta_t = abm_delta_t,
-                                    abm_max_pop = abm_max_pop, abm_culling_survival = abm_culling_survival,
-                                    abm_record_interval = abm_record_interval, abm_seed = abm_seed)
+    validate_probability_closed(p, "p")
+    validate_times_vector(times)
+    validate_named_frequency_vector(x0, expected_names = lscape$k)
+    result_df <- run_ode_simulation(lscape, p, times, x0[lscape$k], ode_method, Nmax)
   } else {
-    # This case should be caught by the earlier check of prediction_type
-    stop("Internal error: Unknown prediction_type somehow passed validation.", call. = FALSE)
+    result_df <- run_abm_simulation(lscape, p, times, x0, abm_pop_size, abm_delta_t,
+                                    abm_max_pop, abm_culling_survival, abm_record_interval, abm_seed)
   }
-  
   message("Simulation process complete.")
-  return(result_df)
+  result_df
 }
 
 #' Find Steady State Karyotype Distribution
@@ -636,7 +548,7 @@ predict_evo <- function(lscape, p, times, x0, prediction_type = "ODE",
 #'   `lscape$k`. Returns `NULL` if calculation fails (e.g., invalid inputs,
 #'   eigen decomposition issues).
 #' @export
-#' @importFrom Matrix Diagonal sparseMatrix 
+#' @importFrom Matrix sparseMatrix
 #' @importFrom RSpectra eigs
 #' @importFrom methods is
 #' @examples
@@ -665,26 +577,8 @@ predict_evo <- function(lscape, p, times, x0, prediction_type = "ODE",
 #' # }
 #' }
 find_steady_state <- function(lscape, p, Nmax=Inf) {
-  
-  # --- Input Validation ---
-  if (!is.data.frame(lscape) || !all(c("k", "mean") %in% names(lscape))) {
-    stop("Invalid 'lscape' input: must be a data.frame with 'k' and 'mean' columns.", call. = FALSE)
-  }
-  if (!is.character(lscape$k) || length(lscape$k) == 0) {
-    stop("'lscape$k' must be a non-empty character vector.", call. = FALSE)
-  }
-  if (anyDuplicated(lscape$k)) { # Check for duplicates that would cause issues
-    stop("'lscape$k' contains duplicate karyotype strings. Steady state calculation requires unique karyotypes in lscape.", call. = FALSE)
-  }
-  validate_finite_numeric_vector(lscape$mean, "lscape$mean")
-  if (length(lscape$mean) != length(lscape$k)) {
-    stop("'lscape$mean' must be numeric and have the same length as 'lscape$k'.", call. = FALSE)
-  }
+  validate_landscape(lscape)
   validate_probability_closed(p, "p")
-  
-  # Validate karyotype strings before passing to C++
-  # If parse_karyotypes fails, it will stop.
-  parsed_k_validation <- parse_karyotypes(lscape$k) 
   
   k_strings <- lscape$k
   r_values <- lscape$mean 
@@ -830,49 +724,15 @@ run_abm_simulation_grf <- function(centroids, lambda, p, times, x0,
     stop("'centroids' must contain only finite numeric values.", call. = FALSE)
   }
   validate_positive_finite(lambda, "lambda")
-  validate_probability_closed(p, "p")
-  validate_times_vector(times, non_negative = TRUE)
-  validate_named_frequency_vector(x0, expected_dim = ncol(centroids))
-  validate_cpp_integerish_scalar(abm_pop_size, "abm_pop_size", min_value = 1, target = "long long")
-  validate_positive_finite(abm_delta_t, "abm_delta_t")
-  validate_cpp_integerish_scalar(abm_max_pop, "abm_max_pop", target = "long long")
-  validate_probability_closed(abm_culling_survival, "abm_culling_survival")
-  validate_cpp_integerish_scalar(abm_record_interval, "abm_record_interval",
-                                 min_value = 1, allow_negative_one = TRUE, target = "int")
-  if (abm_record_interval == 0) {
-    stop("'abm_record_interval' must not be zero.", call. = FALSE)
-  }
-  validate_cpp_integerish_scalar(abm_seed, "abm_seed", min_value = 0, allow_negative_one = TRUE, target = "int")
   validate_scalar_logical(normalize_freq, "normalize_freq")
-  K <- ncol(centroids)
-  
-  ## -- initial population ----------------------------------------------------
-  init_list <- prepare_abm_initial_population(x0, abm_pop_size)
-  
-  ## -- run C++ ---------------------------------------------------------------
-  requested_steps <- abm_times_to_steps(times, abm_delta_t)
-  steps <- max(requested_steps)
-  if (steps > 1e7) {
-    warning("ABM simulation requires a very large number of steps; check `times` and `abm_delta_t`.", call. = FALSE)
-  }
-  if (!is.finite(steps) || steps < 0 || steps > .Machine$integer.max) {
-    stop("Computed number of ABM steps exceeds the supported integer range.", call. = FALSE)
-  }
-  effective_record_interval <- resolve_abm_record_interval(requested_steps, steps, abm_record_interval)
+  run <- prepare_abm_run(
+    p, times, x0, abm_pop_size, abm_delta_t, abm_max_pop,
+    abm_culling_survival, abm_record_interval, abm_seed,
+    expected_dim = ncol(centroids)
+  )
   elapsed <- system.time({
-    cpp_res <- run_karyotype_abm(
-      initial_population_r      = init_list,
-      fitness_map_r             = setNames(list(), character(0)),
-      p_missegregation          = p,
-      dt                        = abm_delta_t,
-      n_steps                   = as.integer(steps),
-      max_population_size       = abm_max_pop,
-      culling_survival_fraction = abm_culling_survival,
-      record_interval           = effective_record_interval,
-      seed                      = as.integer(abm_seed),
-      grf_centroids             = centroids,
-      grf_lambda                = lambda
-    )
+    cpp_res <- run_abm_cpp(run, setNames(list(), character(0)), p, abm_delta_t,
+                           abm_max_pop, abm_culling_survival, abm_seed, centroids, lambda)
   })
   
   cat(sprintf("Simulation completed in %.2f seconds.\n", elapsed["elapsed"]))
@@ -881,7 +741,7 @@ run_abm_simulation_grf <- function(centroids, lambda, p, times, x0,
     warning("C++ returned no results.")
     return(abm_cpp_results_to_wide(
       cpp_results = list(),
-      requested_steps = requested_steps,
+      requested_steps = run$requested_steps,
       requested_times = times,
       known_karyotypes = names(x0),
       normalize_counts = normalize_freq,
@@ -890,7 +750,7 @@ run_abm_simulation_grf <- function(centroids, lambda, p, times, x0,
   }
   abm_cpp_results_to_wide(
     cpp_results = cpp_res,
-    requested_steps = requested_steps,
+    requested_steps = run$requested_steps,
     requested_times = times,
     known_karyotypes = names(x0),
     normalize_counts = normalize_freq,

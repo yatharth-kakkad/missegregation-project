@@ -25,12 +25,8 @@ parse_karyotypes <- function(tags) {
   storage.mode(x) <- "numeric"
   x
 }
-grf_fitness <- function(tags, landscape) {
-  karyotypes <- parse_karyotypes(tags)
-  vapply(seq_len(nrow(karyotypes)), function(i) {
-    d <- sqrt(rowSums((landscape$centroids - rep(karyotypes[i, ], each = nrow(landscape$centroids)))^2))
-    sum(sin(d / landscape$lambda)) / (pi * sqrt(nrow(landscape$centroids)))
-  }, numeric(1))
+truth_fitness <- function(tags, landscape) {
+  grf_fitness(parse_karyotypes(tags), landscape$centroids, landscape$lambda)
 }
 build_edges <- function(tags) {
   index <- setNames(seq_along(tags), tags)
@@ -95,9 +91,9 @@ for (i in seq_along(paths)) {
   union <- union(phase1$k, phase2$k)
   p1_fit_shared <- phase1$mean[match(shared, phase1$k)]
   p2_fit_shared <- phase2$mean[match(shared, phase2$k)]
-  truth_p1 <- grf_fitness(phase1$k, truth)
-  truth_p2 <- grf_fitness(phase2$k, truth)
-  truth_union <- grf_fitness(union, truth)
+  truth_p1 <- truth_fitness(phase1$k, truth)
+  truth_p2 <- truth_fitness(phase2$k, truth)
+  truth_union <- truth_fitness(union, truth)
   support <- list(
     phase1_nodes = nrow(phase1), phase2_nodes = nrow(phase2), shared_nodes = length(shared), union_nodes = length(union),
     phase1_only_nodes = length(setdiff(phase1$k, phase2$k)), phase2_only_nodes = length(setdiff(phase2$k, phase1$k)),
@@ -118,7 +114,7 @@ for (i in seq_along(paths)) {
     ))
   metric_rows[[relative]] <- as.data.frame(row, stringsAsFactors = FALSE)
   final <- read.csv(phase2_final_paths[[i]], stringsAsFactors = FALSE)
-  original_fitness <- grf_fitness(final$karyotype, truth)
+  original_fitness <- truth_fitness(final$karyotype, truth)
   summary_rows[[relative]] <- data.frame(landscape_id, p1_dir, replicate_id, p2_dir,
     terminal_population = sum(final$count), terminal_diversity = sum(final$count > 0),
     mean_phase2_abm_source_grf_fitness = stats::weighted.mean(final$fitness, final$count),

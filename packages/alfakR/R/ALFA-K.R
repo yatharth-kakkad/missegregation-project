@@ -75,7 +75,7 @@
 #' @export
 #' @importFrom quadprog solve.QP
 #' @importFrom fields Krig
-#' @importFrom stats rmultinom optim uniroot dbinom dnorm optimise dist predict median sd setNames complete.cases rnorm
+#' @importFrom stats rmultinom optim uniroot optimise predict median sd setNames complete.cases
 #'
 #' @examples
 #' \dontrun{
@@ -260,21 +260,6 @@ R2R <- function(obs, pred) {
   obs <- obs - mean(obs)
   pred <- pred - mean(pred)
   1 - sum((pred - obs)^2) / sum((obs - mean(obs))^2)
-}
-
-#' Extract the scalar R2R value from xval() output
-#' @keywords internal
-#' @noRd
-extract_xval_r2r <- function(xval_result) {
-  if (is.list(xval_result) && !is.null(xval_result$R2R)) {
-    r2r_val <- xval_result$R2R
-  } else {
-    r2r_val <- xval_result
-  }
-  if (!is.numeric(r2r_val) || length(r2r_val) != 1 || is.nan(r2r_val) || is.infinite(r2r_val)) {
-    stop("`xval()` must return a single numeric R2R value, optionally `NA_real_`, or a list containing scalar `R2R`.")
-  }
-  as.numeric(r2r_val)
 }
 
 ALFAK_FEXP_DELTA_TOL <- 1e-8
@@ -991,13 +976,6 @@ gen_nn_info <- function(fq, pm = 0.00005) {
   n_info
 }
 
-#' Negative log-likelihood calculation
-#' @keywords internal
-#' @noRd
-neg_log_lik <- function(param, counts, timepoints) {
-  alfak_neg_log_lik_cpp(param, counts, timepoints)
-}
-
 #' Jointly optimize fitness and initial frequencies
 #' @keywords internal
 #' @noRd
@@ -1009,7 +987,7 @@ joint_optimize <- function(counts, timepoints, f_init, x0_init) {
   f_free_init <- f_init[seq_len(K - 1)]
   x0_init_log <- free_softmax_logits(x0_init)
   param_init <- c(f_free_init, x0_init_log)
-  obj_fun <- function(par) neg_log_lik(par, counts, timepoints)
+  obj_fun <- function(par) alfak_neg_log_lik_cpp(par, counts, timepoints)
   opt <- run_optim_checked(par = param_init, fn = obj_fun,
                            method = "BFGS",
                            control = list(maxit = 200, reltol = 1e-8),
