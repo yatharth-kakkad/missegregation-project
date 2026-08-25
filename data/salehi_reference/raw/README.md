@@ -25,17 +25,10 @@ This directory stores the raw input data required for the Salehi dataset lineage
         * `arm`: Chromosome arm identifier ("p" or "q").
         * `start`: Genomic start coordinate of the arm.
 
-3.  **`raw_post_jump/` (Subdirectory)**
-    * **Description:** Contains binned copy number (CN) data. This directory is organized into further subdirectories, each corresponding to a specific sample or library batch.
-    * **Structure:**
-        * Individual subdirectories (e.g., `SA501X3P1`).
-            * **Note:** The subdirectory `SA004` is explicitly excluded from processing by the `extract_cn_profiles` function.
-        * Within each subdirectory, a file named **`named_mat.csv`** must be present.
-            * **`named_mat.csv` Description:** A CSV file containing a matrix of copy number values. Rows represent genomic bins, and columns represent individual cells or samples.
-            * **`named_mat.csv` Required Columns:**
-                * `bin_name`: An identifier for each genomic bin, formatted as "chromosome_startposition_..." (e.g., "1_10000_details"). This column is parsed to extract genomic coordinates.
-                * Additional columns: Each subsequent column contains copy number values for a specific cell/sample corresponding to the `bin_name`.
+3.  **Processed lineage inputs**
+    * The current simulation pipeline reads `../processed/alfak_inputs/` and does not require the binned `raw_post_jump/` matrices.
+    * Those raw matrices are intentionally excluded from this repository; retrieve them from the source dataset if the preprocessing analysis needs to be reproduced.
 
 ## Usage Notes
 
-The analysis scripts depend on this exact directory structure and file naming conventions. Ensure all specified files and directories are present and correctly formatted before executing the pipeline.
+The current pipeline requires `metadata.csv`, `arm_loci.Rds`, and the bundled processed lineage inputs.

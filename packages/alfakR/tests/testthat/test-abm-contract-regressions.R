@@ -43,6 +43,31 @@ test_that("ABM culling enforces max_population_size after dynamic cap sampling",
   expect_true(all(totals[names(totals) != "0"] <= 50))
 })
 
+test_that("LUT ABM reports daughters outside inferred fitness support", {
+  out <- alfakR::run_karyotype_abm(
+    initial_population_r = stats::setNames(list(1000L), "1"),
+    fitness_map_r = stats::setNames(list(1), "1"),
+    p_missegregation = 1, dt = 0.1, n_steps = 1L, max_population_size = 1000L,
+    record_interval = 1L, seed = 123L,
+    grf_centroids = matrix(0, 0, 0), grf_lambda = NA_real_
+  )
+  expect_gt(unname(attr(out, "fitness_support_rejections")[[1L]]), 0)
+  expect_gte(unname(attr(out, "daughter_attempts")[[1L]]), unname(attr(out, "fitness_support_rejections")[[1L]]))
+})
+
+test_that("LUT ABM distinguishes biological bounds from missing fitness support", {
+  out <- alfakR::run_karyotype_abm(
+    initial_population_r = stats::setNames(list(1000L), "1"),
+    fitness_map_r = stats::setNames(list(1), "1"),
+    p_missegregation = 1, dt = 0.1, n_steps = 1L, max_population_size = 1000L,
+    record_interval = 1L, seed = 123L,
+    grf_centroids = matrix(0, 0, 0), grf_lambda = NA_real_,
+    lower_copy_numbers = 1L, upper_copy_numbers = 1L
+  )
+  expect_gt(unname(attr(out, "boundary_rejections")[[1L]]), 0)
+  expect_identical(unname(attr(out, "fitness_support_rejections")[[1L]]), 0)
+})
+
 test_that("ABM wrappers keep large initial counts above the 32-bit range integer-valued", {
   total_size <- .Machine$integer.max + 25
   lscape <- data.frame(k = c("2.2", "3.1"), mean = c(0.1, 0.2), stringsAsFactors = FALSE)

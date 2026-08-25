@@ -3,22 +3,17 @@
 args <- commandArgs(trailingOnly = TRUE)
 project_dir <- if (length(args) >= 1L) normalizePath(args[[1]]) else getwd()
 phase <- if (length(args) >= 2L) args[[2L]] else "phase1"
-manifest_path <- if (length(args) >= 3L) args[[3L]] else file.path(project_dir, "results", "manifests", paste0(phase, "_alfak_pending.csv"))
+manifest_path <- if (length(args) >= 3L) args[[3L]] else file.path(project_dir, "results", "manifests", "phase1_alfak_pending.csv")
 nboot <- if (length(args) >= 4L) as.integer(args[[4L]]) else 45L
-if (!phase %in% c("phase1", "phase2")) stop("`phase` must be 'phase1' or 'phase2'.", call. = FALSE)
+if (!identical(phase, "phase1")) stop("Only phase-1 ALFA-K fitting is part of this pipeline.", call. = FALSE)
 if (!is.finite(nboot) || nboot < 1L) stop("`nboot` must be a positive integer.", call. = FALSE)
 
 source(file.path(project_dir, "R", "project_helpers.R"))
 
-if (phase == "phase1") {
-  abm_root <- file.path(project_dir, "outputs", "bounded_grf")
-  out_root <- file.path(project_dir, "outputs", "alfak_inference")
-  pattern <- file.path(abm_root, "landscape_*", "p_mis_*", "replicate_*", "abm_observations.rds")
-} else {
-  abm_root <- file.path(project_dir, "outputs", "phase2_abm")
-  out_root <- file.path(project_dir, "outputs", "phase2_alfak_inference")
-  pattern <- file.path(abm_root, "landscape_*", "p_mis_*", "replicate_*", "p_mis_*", "abm_observations.rds")
-}
+output_paths <- pipeline_output_paths(project_dir)
+abm_root <- output_paths$phase1_abm
+out_root <- output_paths$phase1_alfak
+pattern <- file.path(abm_root, "landscape_*", "p_mis_*", "replicate_*", "abm_observations.rds")
 
 observation_paths <- sort(Sys.glob(pattern))
 if (!length(observation_paths)) stop("No ", phase, " ABM observation files found under ", abm_root, call. = FALSE)

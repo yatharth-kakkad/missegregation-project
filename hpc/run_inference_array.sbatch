@@ -5,4 +5,4 @@
 #SBATCH --mem=4G
 #SBATCH --qos=large
 
-exec bash "$PROJECT_DIR/hpc/run_alfak_inference_array.sh" phase1
+exec bash "$PROJECT_DIR/hpc/run_alfak_inference_array.sh"

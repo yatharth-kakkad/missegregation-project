@@ -6,6 +6,7 @@ do not use node-local temporary storage for `R_LIBS_USER`.
 ```sh
 export PROJECT_DIR=/path/to/Missegregation_Project
 export R_LIBS_USER=/path/to/persistent/Rlib
+export LANDSCAPE_MANIFEST=data/landscapes/test_set/manifest.csv
 cd "$PROJECT_DIR"
 Rscript hpc/install_r_environment.R "$PROJECT_DIR"
 ```
@@ -25,30 +26,33 @@ Rscript 02_landscape_generation/02_generate_landscapes.R "$PROJECT_DIR" 20
 The second command accepts the landscape count as its second argument. It
 also writes `data/landscapes/grf_generation_parameters.csv`, which records
 the exact GRF lambda, seeds, fixed settings, file digests, and centroid
-coordinates for every generated landscape.
+coordinates for every generated landscape. It also selects the lowest-Q1 and
+highest-Q3 wavelength landscapes into `data/landscapes/test_set/manifest.csv`.
+The HPC scripts use that two-landscape manifest by default; set
+`LANDSCAPE_MANIFEST=data/landscapes/manifest.csv` for the later full run.
 
 Submit the phase-1 ABM as one independent array element per ABM simulation:
 one landscape, one phase-1 missegregation rate, and one replicate.
 
 ```sh
-n_landscapes=$(Rscript -e 'cat(nrow(read.csv("data/landscapes/manifest.csv", stringsAsFactors = FALSE)))')
-phase1_tasks=$(( n_landscapes * 20 * 10 ))
+n_landscapes=$(Rscript -e 'cat(nrow(read.csv(Sys.getenv("LANDSCAPE_MANIFEST"), stringsAsFactors = FALSE)))')
+phase1_tasks=$(( n_landscapes * 10 * 10 ))
 sbatch --array=1-${phase1_tasks} hpc/run_abm_array.sbatch
 ```
 
 Wait for every ABM element to succeed. A failed simulation or fit returns a
 non-zero exit code, so Slurm records the element as failed. Per-landscape
-status files are written under `outputs/bounded_grf/`.
+status files are written under `outputs/phase1/status/`; each simulation owns
+one subtree under `outputs/phase1/abm/`.
 
-Afterward, submit phase-1 ALFA-K fits with the retry driver. These fits
-estimate the phase-1 inferred landscapes for downstream topology analysis, but
-they are not the fitness source for phase-2 ABM. The driver builds a pending
+Afterward, submit phase-1 ALFA-K fits with the retry driver. These fits are the
+fitness source for the `phase1_alfak` phase-2 scenario. The driver builds a pending
 manifest before every submission, so Slurm arrays contain only fits without a
 complete, provenance-matching `fit_metadata.rds` and `landscape.Rds`.
 
 ```sh
 MEMORY_TIERS="32G 64G 128G 256G 512G" FITS_PER_TASK=1 \
-  bash hpc/submit_alfak_retry_by_memory.sh phase1
+  bash hpc/submit_alfak_retry_by_memory.sh
 ```
 
 Update the `#SBATCH` time and memory directives after a one-landscape ABM
@@ -57,19 +61,18 @@ shared output writes: each array element owns a landscape or inference result.
 
 ## Phase 2
 
-For every original landscape, the second phase forms a 20 × 20 grid of
-`p_mis_phase1` and `p_mis_phase2`. The 10 phase-1 replicate lineages are
-continued on the same original bounded-GRF landscape, yielding
-`n_landscapes × 20 × 20 × 10` phase-2 trajectories. Each phase-2 array element
-owns one ABM simulation: one landscape, one phase-1 rate, one inherited
-replicate, and one phase-2 rate. Phase-2 ABM only requires the completed
-phase-1 ABM endpoints and the original GRF inputs; it does not depend on
-phase-1 ALFA-K. If the resulting task count exceeds the cluster MaxArraySize,
-submit chunks with `TASK_OFFSET`.
+For every selected landscape, the second phase forms a 10 × 10 grid of
+independently sampled `p_mis_phase1` and `p_mis_phase2` values. Every grid cell
+has 10 matched phase-1 lineages and two fitness scenarios: `preserved_grf` and
+`phase1_alfak`. Phase 2 therefore contains
+`2 × n_landscapes × 10 × 10 × 10` trajectories and requires completed phase-1
+endpoints plus completed phase-1 ALFA-K fits. If the task count exceeds the
+cluster MaxArraySize, submit chunks with `TASK_OFFSET`.
 
 ```sh
-n_rates=$(Rscript -e 'cat(nrow(read.csv("outputs/bounded_grf/p_mis_lhs.csv", stringsAsFactors = FALSE)))')
-phase2_tasks=$(( n_landscapes * n_rates * 10 * n_rates ))
+n_p1=$(Rscript -e 'source("R/project_helpers.R"); cat(nrow(read_phase_parameters(getwd(), "phase1")))')
+n_p2=$(Rscript -e 'source("R/project_helpers.R"); cat(nrow(read_phase_parameters(getwd(), "phase2")))')
+phase2_tasks=$(( 2 * n_landscapes * n_p1 * 10 * n_p2 ))
 max_array_tasks=100000
 offset=0
 while [ "$offset" -lt "$phase2_tasks" ]; do
@@ -80,26 +83,23 @@ while [ "$offset" -lt "$phase2_tasks" ]; do
 done
 ```
 
-Phase-2 inference uses the same pending-manifest retry driver. It retries only
-the incomplete phase-2 fits at each memory tier.
+After all phase-2 ABMs succeed, compute the paired scenario analysis in one
+task per selected landscape, then build the figures from its compact CSV
+shards. This analyzes biological outcomes directly; it does not repeat the
+published ALFA-K validation by re-fitting phase 2.
 
 ```sh
-MEMORY_TIERS="32G 64G 128G 256G 512G" FITS_PER_TASK=1 \
-  bash hpc/submit_alfak_retry_by_memory.sh phase2
-```
-
-After all phase-2 fits succeed and the phase-1 ALFA-K branch is complete,
-compute topology in one task per landscape, then build the figures from their
-compact CSV shards.
-
-```sh
-sbatch --array=1-${n_landscapes} hpc/run_phase2_topology_array.sbatch
+sbatch --array=1-${n_landscapes} hpc/run_phase2_analysis_array.sbatch
 Rscript 08_phase2_visualization/08_make_phase2_figures.R "$PROJECT_DIR"
 ```
 
-To run both ALFA-K phases and then submit topology/figures automatically:
+The analysis array writes separate shards under
+`outputs/phase2/analysis/by_landscape/`. The final R command first validates
+that the complete expected grid is present, then writes combined replicate
+tables, distribution summaries, a figure manifest, 300-dpi PNGs, and editable
+SVGs under `outputs/phase2/analysis/combined/` and
+`outputs/phase2/figures/{main,supplementary}/`.
 
-```sh
-MEMORY_TIERS="32G 64G 128G 256G 512G" FITS_PER_TASK=1 \
-  bash hpc/submit_alfak_retry_by_memory.sh both
-```
+The phase-2 array writes status tables under `outputs/phase2/status/`. A task
+with complete provenance-matching metadata is skipped on resubmission; failed
+tasks exit non-zero and can be rerun using the same array index and offset.

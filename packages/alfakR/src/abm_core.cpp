@@ -357,10 +357,13 @@ Rcpp::List run_karyotype_abm(
     }
   }
 
-  // Optional chromosome-specific hard support for a full GRF simulation.
+  // Optional chromosome-specific hard support in either fitness mode.
   // These bounds represent biologically non-viable daughter states, not a
   // missing-fitness LUT boundary. Rejections are recorded for diagnostics.
   const bool use_copy_bounds = lower_copy_numbers.size() > 0 || upper_copy_numbers.size() > 0;
+  if (use_copy_bounds && n_chr_types_sim == -1 && lower_copy_numbers.size() == upper_copy_numbers.size()) {
+    n_chr_types_sim = static_cast<int>(lower_copy_numbers.size());
+  }
   std::vector<int> lower_bounds;
   std::vector<int> upper_bounds;
   if (use_copy_bounds) {
@@ -455,6 +458,8 @@ Rcpp::List run_karyotype_abm(
 
   Rcpp::List results_over_time;
   long long boundary_rejections = 0;
+  long long fitness_support_rejections = 0;
+  long long daughter_attempts = 0;
   if ((record_on_interval || record_on_cull) && n_chr_types_sim > 0) {
     Rcpp::NumericVector counts_r_init;
     Rcpp::CharacterVector names_r_init;
@@ -555,15 +560,25 @@ Rcpp::List run_karyotype_abm(
         std::pair<std::vector<int>, std::vector<int>> daughters =
           generate_misseg_daughters(k_errors_this_division, parent_cn, n_chrom_total_parent, rng_engine);
         
-        if (!daughters.first.empty() && (use_grf || fitness_map.count(daughters.first))) {
-          if (is_within_copy_bounds(daughters.first) && is_allowed_state(daughters.first)) {
+        if (!daughters.first.empty()) {
+          ++daughter_attempts;
+          if (!is_within_copy_bounds(daughters.first)) {
+            ++boundary_rejections;
+          } else if (!use_grf && !fitness_map.count(daughters.first)) {
+            ++fitness_support_rejections;
+          } else if (is_allowed_state(daughters.first)) {
             net_changes_this_step[daughters.first]++;
           } else {
             ++boundary_rejections;
           }
         }
-        if (!daughters.second.empty() && (use_grf || fitness_map.count(daughters.second))) {
-          if (is_within_copy_bounds(daughters.second) && is_allowed_state(daughters.second)) {
+        if (!daughters.second.empty()) {
+          ++daughter_attempts;
+          if (!is_within_copy_bounds(daughters.second)) {
+            ++boundary_rejections;
+          } else if (!use_grf && !fitness_map.count(daughters.second)) {
+            ++fitness_support_rejections;
+          } else if (is_allowed_state(daughters.second)) {
             net_changes_this_step[daughters.second]++;
           } else {
             ++boundary_rejections;
@@ -649,5 +664,7 @@ Rcpp::List run_karyotype_abm(
     Rcpp::checkUserInterrupt();
   } 
   results_over_time.attr("boundary_rejections") = Rcpp::NumericVector::create(static_cast<double>(boundary_rejections));
+  results_over_time.attr("fitness_support_rejections") = Rcpp::NumericVector::create(static_cast<double>(fitness_support_rejections));
+  results_over_time.attr("daughter_attempts") = Rcpp::NumericVector::create(static_cast<double>(daughter_attempts));
   return results_over_time;
 }

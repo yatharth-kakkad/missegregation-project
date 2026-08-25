@@ -9,30 +9,11 @@ args <- commandArgs(trailingOnly = TRUE)
 project_dir <- if (length(args)) normalizePath(args[[1]]) else getwd()
 out_dir <- file.path(project_dir, "data", "landscapes")
 dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
-
-arg_value <- function(args, name) {
-  equals_prefix <- paste0("--", name, "=")
-  equals_match <- args[startsWith(args, equals_prefix)]
-  if (length(equals_match)) return(sub(equals_prefix, "", equals_match[[1L]], fixed = TRUE))
-  flag_index <- match(paste0("--", name), args)
-  if (!is.na(flag_index) && flag_index < length(args)) return(args[[flag_index + 1L]])
-  NULL
-}
-
-parse_positive_integer <- function(value, name) {
-  out <- suppressWarnings(as.integer(value))
-  if (!is.finite(out) || out < 1L || out != as.numeric(value)) {
-    stop(sprintf("`%s` must be a positive integer.", name), call. = FALSE)
-  }
-  out
-}
+source(file.path(project_dir, "R", "project_helpers.R"))
 
 set.seed(20260712)
-n_landscapes_arg <- arg_value(args, "n-landscapes")
-if (is.null(n_landscapes_arg) && length(args) >= 2L && !startsWith(args[[2L]], "--")) {
-  n_landscapes_arg <- args[[2L]]
-}
-n_landscapes <- if (is.null(n_landscapes_arg)) 20L else parse_positive_integer(n_landscapes_arg, "n_landscapes")
+n_landscapes <- if (length(args) >= 2L) suppressWarnings(as.integer(args[[2L]])) else 20L
+if (!is.finite(n_landscapes) || n_landscapes < 1L) stop("`n_landscapes` must be a positive integer.", call. = FALSE)
 n_chromosomes <- 22L
 n_centroids <- 10L
 lambda_min <- 0.2
@@ -130,9 +111,18 @@ for (i in seq_len(n_landscapes)) {
 manifest <- do.call(rbind, manifest)
 generation_parameters <- do.call(rbind, generation_parameters)
 utils::write.csv(manifest, file.path(out_dir, "manifest.csv"), row.names = FALSE)
-saveRDS(manifest, file.path(out_dir, "manifest.rds"))
 utils::write.csv(generation_parameters, file.path(out_dir, "grf_generation_parameters.csv"), row.names = FALSE)
-saveRDS(generation_parameters, file.path(out_dir, "grf_generation_parameters.rds"))
+test_dir <- file.path(out_dir, "test_set")
+dir.create(test_dir, recursive = TRUE, showWarnings = FALSE)
+test_manifest <- select_test_landscapes(manifest)
+utils::write.csv(test_manifest, file.path(test_dir, "manifest.csv"), row.names = FALSE)
+writeLines(c(
+  "# Initial HPC test set",
+  "",
+  "Two deterministic wavelength contrasts from the full generated manifest:",
+  "the lowest wavelength in Q1 and the highest wavelength in Q3.",
+  "Landscape RDS files remain in the parent directory; this manifest selects them."
+), file.path(test_dir, "README.md"))
 writeLines(c(
   "# Synthetic GRF landscapes",
   "",
