@@ -61,8 +61,9 @@ shared output writes: each array element owns a landscape or inference result.
 
 ## Phase 2
 
-For every selected landscape, the second phase forms a 10 × 10 grid of
-independently sampled `p_mis_phase1` and `p_mis_phase2` values. Every grid cell
+For every selected landscape, the second phase forms a 10 × 10 grid from one
+shared Latin-hypercube rate set. Its diagonal contains exact no-change
+continuations, and every grid cell
 has 10 matched phase-1 lineages and two fitness scenarios: `preserved_grf` and
 `phase1_alfak`. Phase 2 therefore contains
 `2 × n_landscapes × 10 × 10 × 10` trajectories and requires completed phase-1
@@ -103,3 +104,6 @@ SVGs under `outputs/phase2/analysis/combined/` and
 The phase-2 array writes status tables under `outputs/phase2/status/`. A task
 with complete provenance-matching metadata is skipped on resubmission; failed
 tasks exit non-zero and can be rerun using the same array index and offset.
+The default phase-2 duration is 2,000 integration steps. Set
+`N_STEPS_PHASE2` before submission for a longer stationarity run; the duration
+is recorded in provenance, so mismatched existing outputs are recomputed.

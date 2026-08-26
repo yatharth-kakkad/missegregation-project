@@ -40,4 +40,5 @@ scenario=${scenarios[$scenario_index]}
 
 cd "$PROJECT_DIR"
 Rscript 05_phase2_inferred_abm/05_run_phase2_inferred_abm.R \
-  "$PROJECT_DIR" "${SLURM_CPUS_PER_TASK:-1}" "$landscape_index" "$phase1_index" "$replicate_id" "$p2_index" "$scenario"
+  "$PROJECT_DIR" "${SLURM_CPUS_PER_TASK:-1}" "$landscape_index" "$phase1_index" "$replicate_id" "$p2_index" "$scenario" \
+  "${N_STEPS_PHASE2:-2000}"

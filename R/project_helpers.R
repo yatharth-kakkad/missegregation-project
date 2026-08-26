@@ -439,6 +439,49 @@ total_variation_distance <- function(a, b) {
   0.5 * sum(abs(left / sum(left) - right / sum(right)))
 }
 
+effective_diversity <- function(counts) {
+  counts <- as.numeric(counts)
+  counts <- counts[is.finite(counts) & counts > 0]
+  if (!length(counts)) return(c(shannon = NA_real_, inverse_simpson = NA_real_))
+  p <- counts / sum(counts)
+  c(shannon = exp(-sum(p * log(p))), inverse_simpson = 1 / sum(p^2))
+}
+
+trapezoid_auc <- function(time, value) {
+  keep <- is.finite(time) & is.finite(value)
+  time <- as.numeric(time[keep]); value <- as.numeric(value[keep])
+  if (length(time) < 2L) return(0)
+  ord <- order(time)
+  time <- time[ord]; value <- value[ord]
+  sum(diff(time) * (head(value, -1L) + tail(value, -1L)) / 2)
+}
+
+partial_r_squared <- function(reduced, full) {
+  reduced_error <- sum(stats::residuals(reduced)^2)
+  full_error <- sum(stats::residuals(full)^2)
+  if (!is.finite(reduced_error) || reduced_error <= 0) return(0)
+  max(0, min(1, (reduced_error - full_error) / reduced_error))
+}
+
+history_distribution_signal <- function(distributions, groups) {
+  if (length(distributions) != length(groups) || length(distributions) < 2L) {
+    stop("Distributions and history groups must have the same length of at least two.", call. = FALSE)
+  }
+  tags <- sort(unique(unlist(lapply(distributions, names), use.names = FALSE)))
+  probability <- matrix(0, nrow = length(distributions), ncol = length(tags), dimnames = list(NULL, tags))
+  for (i in seq_along(distributions)) {
+    x <- distributions[[i]]
+    if (sum(x) > 0) probability[i, names(x)] <- x / sum(x)
+  }
+  group <- factor(groups)
+  centroids <- rowsum(probability, group, reorder = TRUE) / as.numeric(table(group))
+  within <- mean(rowSums(abs(probability - centroids[as.integer(group), , drop = FALSE])) / 2)
+  between <- if (nrow(centroids) > 1L) mean(stats::dist(centroids, method = "manhattan")) / 2 else 0
+  c(within_history_total_variation = within,
+    between_history_total_variation = between,
+    excess_history_signal = max(0, between - within))
+}
+
 run_alfak_fit_batch <- function(project_dir, phase, args) {
   if (!identical(phase, "phase1")) stop("Only phase-1 ALFA-K fitting is part of this pipeline.", call. = FALSE)
   paths <- pipeline_output_paths(project_dir)

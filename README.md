@@ -41,16 +41,20 @@ rougher local variation; larger λ produces smoother variation at the scale of
 neighboring karyotypes. Exact seeds, centroids, wavelengths, and file digests
 are recorded in `data/landscapes/grf_generation_parameters.csv`.
 
-Phase 1 and phase 2 each use their own deterministic 10-point Latin hypercube
-over `p_mis ∈ [0.00025, 0.01]` (0.025%–1.0%). Their Cartesian product gives a
-10 × 10 interaction matrix. Every rate pair has 10 matched stochastic
-replicates under both phase-2 scenarios.
+Both phases use the same deterministic 10-point Latin hypercube over
+`p_mis ∈ [0.00025, 0.01]` (0.025%–1.0%). Its Cartesian product gives the full
+10 × 10 interaction matrix, while the diagonal supplies an exact continuation
+control (`p_mis_phase2 = p_mis_phase1`) for every phase-1 lineage. Every rate
+pair has 10 matched stochastic replicates under both phase-2 scenarios.
 
 | Phase-2 scenario | Initial population | Operative fitness map | Purpose |
 |---|---|---|---|
 | `preserved_grf` | Complete phase-1 endpoint, rescaled to 10,000 cells | Original bounded generating GRF | Fixed-landscape control |
 | `phase1_alfak` | Phase-1 endpoint states with finite ALFA-K predictions, rescaled to 10,000 cells | ALFA-K map fitted to that landscape × phase-1 rate × replicate | Inference-conditioned local-map scenario |
 
+The preserved-GRF scenario is the primary biological experiment: changing
+`p_mis` changes movement through a fixed landscape, not the landscape itself.
+The ALFA-K scenario is a secondary inference-conditioned sensitivity analysis.
 The two scenarios share the generating landscape, phase-1 lineage, phase-2
 rate, replicate ID, and random seed. This paired design isolates the effect of
 the operative phase-2 map as far as the different finite supports permit.
@@ -103,8 +107,8 @@ trajectories.
 | 3. Phase-1 ABM | `03_bounded_grf_abm/03_run_bounded_grf_abm.R` | Phase-1 trajectories and endpoints |
 | 4. Phase-1 ALFA-K | `04_alfak_inference/04_fit_alfak_landscapes.R` | One local fitted landscape per phase-1 lineage |
 | 5. Phase-2 ABM | `05_phase2_inferred_abm/05_run_phase2_inferred_abm.R` | Both paired scenarios over the 10 × 10 rate grid |
-| 6. Paired analysis | `07_phase2_scenario_analysis/07_compare_phase2_scenarios.R` | Per-landscape endpoint, scenario, and paired-contrast tables |
-| 7. Results assembly | `08_phase2_visualization/08_make_phase2_figures.R` | Combined tables, replicate distributions, PNG and SVG figures |
+| 6. Analysis | `07_phase2_scenario_analysis/07_compare_phase2_scenarios.R` | Preserved-GRF trajectories, memory, transient responses, stationarity, matched continuation controls, and secondary scenario contrasts |
+| 7. Results assembly | `08_phase2_visualization/08_make_phase2_figures.R` | Validated combined tables and publication-ready PNG and SVG figures |
 
 Phase-1 ALFA-K fits must finish before phase 2. There is intentionally no
 phase-2 ALFA-K refit: the scientific comparison is between simulated outcomes,
@@ -141,7 +145,14 @@ outputs/
     │   ├── by_landscape/<landscape>/
     │   │   ├── phase1_endpoint_metrics.csv
     │   │   ├── phase2_scenario_metrics.csv
-    │   │   └── phase2_paired_contrasts.csv
+    │   │   ├── phase2_paired_contrasts.csv
+    │   │   ├── preserved_grf_trajectory_metrics.csv
+    │   │   ├── preserved_grf_transient_metrics.csv
+    │   │   ├── preserved_grf_no_change_contrasts.csv
+    │   │   ├── preserved_grf_history_memory.csv
+    │   │   ├── preserved_grf_history_half_life.csv
+    │   │   ├── preserved_grf_rate_effects_over_time.csv
+    │   │   └── preserved_grf_initial_state_response.csv
     │   └── combined/
     │       ├── *_metrics.csv
     │       ├── *_distribution_summary.csv
@@ -161,21 +172,49 @@ on restart.
 
 The combined directory contains raw replicate-level tables and summaries with
 `n`, mean, standard deviation, median, and interquartile range for every rate
-pair. The paired contrasts are always `phase1_alfak − preserved_grf`.
+pair. Preserved-GRF intervention contrasts are computed against the exact
+matched diagonal continuation from the same phase-1 lineage. The secondary
+landscape contrasts are always `phase1_alfak − preserved_grf`.
 
 Primary figures are saved as both 300-dpi PNG and editable vector SVG:
 
-1. Phase-1 generating-landscape fitness versus karyotype diversity, colored by
-   the phase-1 missegregation rate.
-2. 10 × 10 heatmaps of within-phase-2 change in generating-landscape fitness
-   and karyotype diversity for both scenarios and both landscapes.
-3. Terminal total-variation distance between paired karyotype distributions.
-4. Phase-1 cell coverage by each finite ALFA-K map.
+1. Phase-1 fitness versus diversity.
+2. Time-resolved contributions of phase-1 history, phase-2 rate, and their
+   interaction.
+3. Population-distribution memory decay and its empirical half-life.
+4. Starting-state modifiers of the phase-2 response and the relationship
+   between GRF wavelength and history persistence.
+5. Cumulative fitness and effective-diversity responses relative to the
+   matched no-change continuation.
+6. Terminal preserved-GRF fitness and effective diversity.
 
-Supplementary figures report the change in distribution divergence during
-phase 2 and the fraction of attempted daughter states rejected outside ALFA-K
-support. `figure_manifest.csv` gives the exact title, role, and path of every
-rendered figure.
+Raw change-score heatmaps and ALFA-K finite-support diagnostics are
+supplementary because a change score can depend on phase 1 even when the
+terminal state depends only on phase 2. `figure_manifest.csv` gives the exact
+title, role, and path of every rendered figure.
+
+### Preserved-GRF estimands
+
+The ABM is Markovian: phase-1 `p_mis` affects phase 2 through the population at
+the intervention boundary. It is therefore expected to lose a direct endpoint
+association if different histories converge under a common phase-2 rate. The
+primary estimands are instead:
+
+- excess between-history total-variation distance above within-history
+  stochastic dispersion;
+- empirical history half-life (first of two consecutive observations at or
+  below 50%) and residual endpoint memory;
+- cumulative fitness and effective-diversity response, maximum fitness loss,
+  peak diversity, and dominant-karyotype turnover;
+- late-time fitness/diversity slopes and terminal step-to-step distribution
+  distance as stationarity diagnostics; and
+- the extent to which starting fitness, effective diversity, and dominant
+  fraction modify the response to phase-2 `p_mis`.
+
+Rate-effect and starting-state models report effect sizes rather than treating
+timepoints or cells as independent replicates. The independent phase-1
+lineages are the stochastic replicate units. Two landscapes remain a pilot;
+generalization across topology requires the full landscape set.
 
 The original generating GRF is used as the common reference when comparing
 fitness between scenarios. ALFA-K fitness values are local relative estimates
@@ -212,7 +251,7 @@ interpretation boundaries are also summarized in
 
 ## Reproducibility and interpretation
 
-- Landscape, phase-1 LHS, and phase-2 LHS seeds are fixed and distinct.
+- Landscape and shared phase-1/phase-2 LHS seeds are fixed.
 - Paired phase-2 scenarios use the same ABM seed for a given landscape, rate
   pair, and replicate.
 - Every generated landscape and major input is protected by recorded digests.

@@ -8,8 +8,9 @@ phase-2 `p_mis` value, phase 2 runs two scenarios:
 2. `phase1_alfak`: continue the endpoint states covered by that replicate's
    phase-1 ALFA-K fit on the fitted local landscape.
 
-The design uses independent 10-point Latin hypercubes for phase 1 and phase 2,
-giving a 10 × 10 rate-pair matrix and 10 matched replicates per scenario:
+The design uses one shared 10-point Latin hypercube for phase 1 and phase 2,
+giving a 10 × 10 rate-pair matrix, exact no-change continuations on the
+diagonal, and 10 matched replicates per scenario:
 
 `2 scenarios × n_landscapes × 10 × 10 × 10` phase-2 trajectories.
 
@@ -30,14 +31,19 @@ Both scenarios use the same phase-1 lineage, phase-2 rate, replicate ID, and
 random seed. This supports paired analysis while preserving the original-GRF
 scenario as the fixed-landscape control.
 
-Downstream analysis compares the paired trajectories directly using terminal
-distribution total variation, diversity, position on the original GRF, and
-finite-support diagnostics. It does not re-fit phase 2 or repeat the published
+The preserved-GRF analysis is primary. It measures time-resolved karyotype
+distribution memory, history half-life, cumulative fitness and effective-
+diversity responses, dominant-karyotype turnover, late-time stationarity, and
+starting-state modification of the phase-2 response. Each intervention is
+compared with the exact `p_mis_phase2 = p_mis_phase1` continuation of the same
+phase-1 lineage. The analysis does not re-fit phase 2 or repeat the published
 ALFA-K validation.
 
-Within-scenario heatmaps report change from the phase-2 initialization to the
-phase-2 endpoint in (i) cell-weighted fitness on the original generating GRF
-and (ii) unique-karyotype diversity. Paired contrasts are always
+Raw within-scenario change heatmaps are supplementary: subtraction of a
+phase-1-dependent starting value can produce apparent two-axis structure even
+when the endpoint is controlled by phase 2. Main figures instead report
+complete trajectories, effective diversity, matched continuation contrasts,
+memory decay, and terminal values. Paired landscape contrasts are always
 `phase1_alfak - preserved_grf`. The original GRF provides the common fitness
 reference because ALFA-K estimates are local and do not share its absolute
 numeric scale.

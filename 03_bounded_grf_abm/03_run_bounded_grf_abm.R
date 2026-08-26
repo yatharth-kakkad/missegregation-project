@@ -299,7 +299,9 @@ if (!is.na(landscape_index)) {
   manifest <- manifest[landscape_index, , drop = FALSE]
 }
 param_table <- lhs_p_mis_table(n_p_mis, seed = 20260713L)
-phase2_param_table <- lhs_p_mis_table(n_p_mis, seed = 20260714L)
+# A shared stratified grid preserves the 10 x 10 design and supplies exact
+# p_mis_phase2 = p_mis_phase1 continuation controls on its diagonal.
+phase2_param_table <- param_table
 param_path <- file.path(parameter_dir, "p_mis_phase1_lhs.csv")
 phase2_param_path <- file.path(parameter_dir, "p_mis_phase2_lhs.csv")
 ensure_p_mis_table(param_path, param_table)
