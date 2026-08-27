@@ -1,7 +1,7 @@
 #!/bin/bash
 # One array element runs one phase-1 ABM simulation:
 # one landscape x one missegregation rate x one replicate.
-# Submit with --array=1-${N}, where N = n_landscapes * 20 * 10.
+# Submit with --array=1-${N}, where N = n_landscapes * 10 rates * 10 replicates.
 #SBATCH --job-name=bounded-grf-abm
 #SBATCH --cpus-per-task=1
 #SBATCH --time=1-00:00:00
@@ -13,8 +13,9 @@ set -euo pipefail
 : "${R_LIBS_USER:?Export R_LIBS_USER before submitting.}"
 : "${SLURM_ARRAY_TASK_ID:?Submit through Slurm.}"
 
-n_landscapes=$(Rscript -e 'cat(nrow(read.csv(file.path(Sys.getenv("PROJECT_DIR"), "data", "landscapes", "manifest.csv"), stringsAsFactors = FALSE)))')
-n_p_mis=${N_P_MIS:-20}
+export LANDSCAPE_MANIFEST=${LANDSCAPE_MANIFEST:-data/landscapes/test_set/manifest.csv}
+n_landscapes=$(Rscript -e 'p<-Sys.getenv("PROJECT_DIR"); source(file.path(p,"R","project_helpers.R")); cat(nrow(read_landscape_manifest(p)))')
+n_p_mis=10
 n_replicates=${N_REPLICATES:-10}
 per_landscape=$(( n_p_mis * n_replicates ))
 total_tasks=$(( n_landscapes * per_landscape ))

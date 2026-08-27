@@ -51,6 +51,59 @@ read_reference_bounds <- function(project_dir) {
   )
 }
 
+phase2_scenarios <- c("preserved_grf", "phase1_alfak")
+
+pipeline_output_paths <- function(project_dir) {
+  root <- file.path(project_dir, "outputs")
+  list(
+    root = root,
+    parameters = file.path(root, "parameters"),
+    phase1_abm = file.path(root, "phase1", "abm"),
+    phase1_alfak = file.path(root, "phase1", "alfak"),
+    phase1_status = file.path(root, "phase1", "status"),
+    phase2_abm = file.path(root, "phase2", "abm"),
+    phase2_status = file.path(root, "phase2", "status"),
+    phase2_analysis = file.path(root, "phase2", "analysis"),
+    phase2_analysis_by_landscape = file.path(root, "phase2", "analysis", "by_landscape"),
+    phase2_analysis_combined = file.path(root, "phase2", "analysis", "combined"),
+    phase2_figures_main = file.path(root, "phase2", "figures", "main"),
+    phase2_figures_supplementary = file.path(root, "phase2", "figures", "supplementary")
+  )
+}
+
+landscape_manifest_path <- function(project_dir) {
+  configured <- Sys.getenv("LANDSCAPE_MANIFEST", unset = "data/landscapes/manifest.csv")
+  if (!grepl("^/", configured)) configured <- file.path(project_dir, configured)
+  normalizePath(configured, mustWork = TRUE)
+}
+
+read_landscape_manifest <- function(project_dir) {
+  manifest <- read.csv(landscape_manifest_path(project_dir), stringsAsFactors = FALSE)
+  if (!all(c("landscape_id", "lambda") %in% names(manifest)) || !nrow(manifest)) {
+    stop("Invalid or empty landscape manifest.", call. = FALSE)
+  }
+  manifest
+}
+
+select_test_landscapes <- function(manifest) {
+  if (!all(c("landscape_id", "lambda") %in% names(manifest)) || nrow(manifest) < 2L) {
+    stop("At least two landscapes with IDs and wavelengths are required.", call. = FALSE)
+  }
+  ranked <- manifest[order(manifest$lambda, manifest$landscape_id), , drop = FALSE]
+  ranks <- unique(c(1L, max(2L, floor(0.75 * nrow(ranked)))))
+  selected <- ranked[ranks, , drop = FALSE]
+  selected$selection_stratum <- c("lowest wavelength in Q1", "highest wavelength in Q3")[seq_len(nrow(selected))]
+  selected$wavelength_rank <- ranks
+  selected
+}
+
+lhs_p_mis_table <- function(n = 10L, seed, min_rate = 0.00025, max_rate = 0.01) {
+  if (!is.finite(n) || n < 1L || n != floor(n)) stop("`n` must be a positive integer.", call. = FALSE)
+  set.seed(seed)
+  unit <- sample((seq_len(n) - stats::runif(n)) / n)
+  data.frame(p_index = seq_len(n), p_mis = min_rate + unit * (max_rate - min_rate))
+}
+
 parallel_lapply <- function(x, fn, workers) {
   if (.Platform$OS.type == "windows" || workers <= 1L) lapply(x, fn) else
     parallel::mclapply(x, fn, mc.cores = workers, mc.preschedule = FALSE)
@@ -324,8 +377,9 @@ bind_status <- function(rows) {
   }))
 }
 
-read_phase1_parameters <- function(project_dir) {
-  path <- file.path(project_dir, "outputs", "bounded_grf", "p_mis_lhs.csv")
+read_phase_parameters <- function(project_dir, phase = c("phase1", "phase2")) {
+  phase <- match.arg(phase)
+  path <- file.path(pipeline_output_paths(project_dir)$parameters, paste0("p_mis_", phase, "_lhs.csv"))
   parameters <- read.csv(path, stringsAsFactors = FALSE)
   if (!all(c("p_index", "p_mis") %in% names(parameters))) stop("Invalid p_mis table: ", path, call. = FALSE)
   parameters[order(parameters$p_index), , drop = FALSE]
@@ -335,17 +389,18 @@ p_mis_dir <- function(p_index, p_mis) {
   sprintf("p_mis_%02d_%.8f", as.integer(p_index), as.numeric(p_mis))
 }
 
-expected_phase2_grid <- function(parameters, landscape_id, n_replicates = 10L) {
-  p_dirs <- p_mis_dir(parameters$p_index, parameters$p_mis)
+expected_phase2_grid <- function(phase1_parameters, phase2_parameters, landscape_id,
+                                 scenarios = phase2_scenarios, n_replicates = 10L) {
   grid <- expand.grid(
-    p1_dir = p_dirs,
+    scenario = scenarios,
+    p1_dir = p_mis_dir(phase1_parameters$p_index, phase1_parameters$p_mis),
     replicate_id = sprintf("replicate_%02d", seq_len(n_replicates)),
-    p2_dir = p_dirs,
+    p2_dir = p_mis_dir(phase2_parameters$p_index, phase2_parameters$p_mis),
     stringsAsFactors = FALSE
   )
   grid$landscape_id <- landscape_id
-  grid <- grid[, c("landscape_id", "p1_dir", "replicate_id", "p2_dir")]
-  grid$relative <- file.path(grid$landscape_id, grid$p1_dir, grid$replicate_id, grid$p2_dir)
+  grid <- grid[, c("scenario", "landscape_id", "p1_dir", "replicate_id", "p2_dir")]
+  grid$relative <- file.path(grid$scenario, grid$landscape_id, grid$p1_dir, grid$replicate_id, grid$p2_dir)
   grid
 }
 
@@ -359,7 +414,7 @@ stop_if_missing_files <- function(paths, label, max_examples = 10L) {
 }
 
 validate_phase2_grid_rows <- function(data, expected, label) {
-  keys <- c("landscape_id", "p1_dir", "replicate_id", "p2_dir")
+  keys <- c("scenario", "landscape_id", "p1_dir", "replicate_id", "p2_dir")
   missing_columns <- setdiff(keys, names(data))
   if (length(missing_columns)) stop(label, " is missing key columns: ", paste(missing_columns, collapse = ", "), call. = FALSE)
   observed_key <- do.call(paste, c(data[keys], sep = "\r"))
@@ -376,55 +431,90 @@ validate_phase2_grid_rows <- function(data, expected, label) {
   invisible(TRUE)
 }
 
-support_overlap_metrics <- function(phase1, phase2) {
-  shared <- intersect(phase1, phase2)
-  union_support <- union(phase1, phase2)
-  c(
-    phase1_nodes = length(phase1),
-    phase2_nodes = length(phase2),
-    shared_nodes = length(shared),
-    union_nodes = length(union_support),
-    phase1_only_nodes = length(setdiff(phase1, phase2)),
-    phase2_only_nodes = length(setdiff(phase2, phase1)),
-    jaccard = if (length(union_support)) length(shared) / length(union_support) else NA_real_,
-    phase1_retained = if (length(phase1)) length(shared) / length(phase1) else NA_real_,
-    phase2_inherited = if (length(phase2)) length(shared) / length(phase2) else NA_real_
-  )
+total_variation_distance <- function(a, b) {
+  tags <- union(names(a), names(b))
+  left <- stats::setNames(numeric(length(tags)), tags); left[names(a)] <- a
+  right <- stats::setNames(numeric(length(tags)), tags); right[names(b)] <- b
+  if (sum(left) <= 0 || sum(right) <= 0) return(NA_real_)
+  0.5 * sum(abs(left / sum(left) - right / sum(right)))
 }
 
-centered_rmse <- function(x, y) {
-  if (!length(x) || length(x) != length(y) || any(!is.finite(x)) || any(!is.finite(y))) return(NA_real_)
-  sqrt(mean(((x - mean(x)) - (y - mean(y)))^2))
+trajectory_divergence <- function(a, b) {
+  steps <- intersect(colnames(a$x), colnames(b$x))
+  if (!length(steps)) stop("Paired trajectories have no shared recorded steps.", call. = FALSE)
+  tv <- vapply(steps, function(step) {
+    left <- a$x[, step]; names(left) <- rownames(a$x)
+    right <- b$x[, step]; names(right) <- rownames(b$x)
+    total_variation_distance(left, right)
+  }, numeric(1))
+  terminal <- unname(tail(tv, 1L))
+  c(initial_total_variation = tv[[1L]], terminal_total_variation = terminal,
+    phase2_change_in_total_variation = terminal - tv[[1L]],
+    mean_total_variation = mean(tv, na.rm = TRUE))
+}
+
+effective_diversity <- function(counts) {
+  counts <- as.numeric(counts)
+  counts <- counts[is.finite(counts) & counts > 0]
+  if (!length(counts)) return(c(shannon = NA_real_, inverse_simpson = NA_real_))
+  p <- counts / sum(counts)
+  c(shannon = exp(-sum(p * log(p))), inverse_simpson = 1 / sum(p^2))
+}
+
+trapezoid_auc <- function(time, value) {
+  keep <- is.finite(time) & is.finite(value)
+  time <- as.numeric(time[keep]); value <- as.numeric(value[keep])
+  if (length(time) < 2L) return(0)
+  ord <- order(time)
+  time <- time[ord]; value <- value[ord]
+  sum(diff(time) * (head(value, -1L) + tail(value, -1L)) / 2)
+}
+
+partial_r_squared <- function(reduced, full) {
+  reduced_error <- sum(stats::residuals(reduced)^2)
+  full_error <- sum(stats::residuals(full)^2)
+  if (!is.finite(reduced_error) || reduced_error <= 0) return(0)
+  max(0, min(1, (reduced_error - full_error) / reduced_error))
+}
+
+history_distribution_signal <- function(distributions, groups) {
+  if (length(distributions) != length(groups) || length(distributions) < 2L) {
+    stop("Distributions and history groups must have the same length of at least two.", call. = FALSE)
+  }
+  tags <- sort(unique(unlist(lapply(distributions, names), use.names = FALSE)))
+  probability <- matrix(0, nrow = length(distributions), ncol = length(tags), dimnames = list(NULL, tags))
+  for (i in seq_along(distributions)) {
+    x <- distributions[[i]]
+    if (sum(x) > 0) probability[i, names(x)] <- x / sum(x)
+  }
+  group <- factor(groups)
+  centroids <- rowsum(probability, group, reorder = TRUE) / as.numeric(table(group))
+  within <- mean(rowSums(abs(probability - centroids[as.integer(group), , drop = FALSE])) / 2)
+  between <- if (nrow(centroids) > 1L) mean(stats::dist(centroids, method = "manhattan")) / 2 else 0
+  c(within_history_total_variation = within,
+    between_history_total_variation = between,
+    excess_history_signal = max(0, between - within))
 }
 
 run_alfak_fit_batch <- function(project_dir, phase, args) {
-  config <- switch(
-    match.arg(phase, c("phase1", "phase2")),
-    phase1 = list(
-      abm_root = file.path(project_dir, "outputs", "bounded_grf"),
-      out_root = file.path(project_dir, "outputs", "alfak_inference"),
-      pattern = c("landscape_*", "p_mis_*", "replicate_*", "abm_observations.rds"),
-      missing = "No ABM observation files found. Run step 03 first.", digits = 5L
-    ),
-    phase2 = list(
-      abm_root = file.path(project_dir, "outputs", "phase2_abm"),
-      out_root = file.path(project_dir, "outputs", "phase2_alfak_inference"),
-      pattern = c("landscape_*", "p_mis_*", "replicate_*", "p_mis_*", "abm_observations.rds"),
-      missing = "No phase-2 observations found. Run phase-2 ABM first.", digits = 6L
-    )
+  if (!identical(phase, "phase1")) stop("Only phase-1 ALFA-K fitting is part of this pipeline.", call. = FALSE)
+  paths <- pipeline_output_paths(project_dir)
+  config <- list(
+    abm_root = paths$phase1_abm,
+    out_root = paths$phase1_alfak,
+    status_root = paths$phase1_status,
+    pattern = c("landscape_*", "p_mis_*", "replicate_*", "abm_observations.rds"),
+    missing = "No phase-1 ABM observation files found. Run step 03 first.", digits = 5L
   )
   workers <- if (length(args) >= 2L) as.integer(args[[2L]]) else 1L
   nboot <- if (length(args) >= 3L) as.integer(args[[3L]]) else 45L
   fit_start <- if (length(args) >= 4L) as.integer(args[[4L]]) else NA_integer_
   fit_count <- if (length(args) >= 5L) as.integer(args[[5L]]) else 1L
   manifest_path <- if (length(args) >= 6L && nzchar(args[[6L]])) normalizePath(args[[6L]], mustWork = FALSE) else NA_character_
-  if (phase == "phase1") {
-    if (!is.finite(workers) || workers < 1L) stop("`workers` must be a positive integer.", call. = FALSE)
-    if (!is.na(fit_start) && (!is.finite(fit_start) || fit_start < 1L)) stop("`fit_start` must be a positive integer.", call. = FALSE)
-    if (!is.finite(fit_count) || fit_count < 1L) stop("`fit_count` must be a positive integer.", call. = FALSE)
-  } else if (!is.finite(workers) || workers < 1L || !is.finite(nboot) || nboot < 1L) {
-    stop("Invalid workers or nboot.", call. = FALSE)
-  }
+  if (!is.finite(workers) || workers < 1L) stop("`workers` must be a positive integer.", call. = FALSE)
+  if (!is.finite(nboot) || nboot < 1L) stop("`nboot` must be a positive integer.", call. = FALSE)
+  if (!is.na(fit_start) && (!is.finite(fit_start) || fit_start < 1L)) stop("`fit_start` must be a positive integer.", call. = FALSE)
+  if (!is.finite(fit_count) || fit_count < 1L) stop("`fit_count` must be a positive integer.", call. = FALSE)
   if (!is.na(manifest_path) && !file.exists(manifest_path)) stop("ALFAK manifest does not exist: ", manifest_path, call. = FALSE)
 
   load_project_alfak(project_dir)
@@ -441,12 +531,8 @@ run_alfak_fit_batch <- function(project_dir, phase, args) {
     if (is.na(fit_start)) fit_start <- 1L
   }
   if (!is.na(fit_start)) {
-    if (phase == "phase1") {
-      label <- if (is.na(manifest_path)) "ABM observations" else "manifest rows"
-      if (fit_start > length(observation_paths)) stop("`fit_start` exceeds the number of ", label, ".", call. = FALSE)
-    } else if (!is.finite(fit_start) || fit_start < 1L || fit_start > length(observation_paths) || !is.finite(fit_count) || fit_count < 1L) {
-      stop(if (is.na(manifest_path)) "Invalid phase-2 fit range." else "Invalid phase-2 manifest fit range.", call. = FALSE)
-    }
+    label <- if (is.na(manifest_path)) "ABM observations" else "manifest rows"
+    if (fit_start > length(observation_paths)) stop("`fit_start` exceeds the number of ", label, ".", call. = FALSE)
     observation_paths <- observation_paths[seq.int(fit_start, min(length(observation_paths), fit_start + fit_count - 1L))]
   }
 
@@ -498,7 +584,8 @@ run_alfak_fit_batch <- function(project_dir, phase, args) {
   end <- fit_start + length(observation_paths) - 1L
   format_range <- function(prefix) sprintf(paste0(prefix, "_%0", config$digits, "d_%0", config$digits, "d.csv"), fit_start, end)
   name <- if (!is.na(manifest_path)) format_range("fit_status_manifest") else if (is.na(fit_start)) "fit_status.csv" else format_range("fit_status")
-  utils::write.csv(status, file.path(config$out_root, name), row.names = FALSE)
+  dir.create(config$status_root, recursive = TRUE, showWarnings = FALSE)
+  utils::write.csv(status, file.path(config$status_root, paste0("alfak_", name)), row.names = FALSE)
   if (any(status$status == "failed")) quit(status = 1L)
   invisible(status)
 }

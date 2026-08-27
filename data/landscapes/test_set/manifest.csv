@@ -1,0 +1,3 @@
+"landscape_id","lambda","n_centroids","n_chromosomes","centroid_min","centroid_max","generation_seed","landscape_file","centroid_file","landscape_digest","centroid_digest","selection_stratum","wavelength_rank"
+"landscape_02",0.200008347225375,10,22,-10,20,20260714,"landscape_02.rds","landscape_02_centroids.csv","4f7bffc273ca87b0ae9cf13f8194a8ad","8df13d46e9db820550667e6e2b497a09","lowest wavelength in Q1",1
+"landscape_20",1.19646751272259,10,22,-10,20,20260732,"landscape_20.rds","landscape_20_centroids.csv","73ab589334f171cc7b6f6d0a49b3151e","3049785eb0baf578ac0e80a0b9427e0d","highest wavelength in Q3",15

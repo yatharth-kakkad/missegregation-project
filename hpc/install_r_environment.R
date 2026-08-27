@@ -9,7 +9,7 @@ if (!nzchar(library_dir)) stop("Set R_LIBS_USER to a writable persistent library
 dir.create(library_dir, recursive = TRUE, showWarnings = FALSE)
 .libPaths(c(library_dir, .libPaths()))
 repos <- c(CRAN = Sys.getenv("R_REPOSITORY", "https://cloud.r-project.org"))
-required <- c("Rcpp", "deSolve", "fields", "quadprog", "RSpectra", "igraph", "ggplot2")
+required <- c("Rcpp", "deSolve", "fields", "quadprog", "RSpectra", "ggplot2")
 missing <- required[!vapply(required, requireNamespace, logical(1), quietly = TRUE)]
 if (length(missing)) install.packages(missing, lib = library_dir, repos = repos, dependencies = TRUE)
 if (!all(vapply(required, requireNamespace, logical(1), quietly = TRUE))) {
