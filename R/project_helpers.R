@@ -439,6 +439,20 @@ total_variation_distance <- function(a, b) {
   0.5 * sum(abs(left / sum(left) - right / sum(right)))
 }
 
+trajectory_divergence <- function(a, b) {
+  steps <- intersect(colnames(a$x), colnames(b$x))
+  if (!length(steps)) stop("Paired trajectories have no shared recorded steps.", call. = FALSE)
+  tv <- vapply(steps, function(step) {
+    left <- a$x[, step]; names(left) <- rownames(a$x)
+    right <- b$x[, step]; names(right) <- rownames(b$x)
+    total_variation_distance(left, right)
+  }, numeric(1))
+  terminal <- unname(tail(tv, 1L))
+  c(initial_total_variation = tv[[1L]], terminal_total_variation = terminal,
+    phase2_change_in_total_variation = terminal - tv[[1L]],
+    mean_total_variation = mean(tv, na.rm = TRUE))
+}
+
 effective_diversity <- function(counts) {
   counts <- as.numeric(counts)
   counts <- counts[is.finite(counts) & counts > 0]

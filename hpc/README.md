@@ -90,7 +90,8 @@ shards. This analyzes biological outcomes directly; it does not repeat the
 published ALFA-K validation by re-fitting phase 2.
 
 ```sh
-sbatch --array=1-${n_landscapes} hpc/run_phase2_analysis_array.sbatch
+set -e
+sbatch --wait --array=1-${n_landscapes} hpc/run_phase2_analysis_array.sbatch
 Rscript 08_phase2_visualization/08_make_phase2_figures.R "$PROJECT_DIR"
 ```
 

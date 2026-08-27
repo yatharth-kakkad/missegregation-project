@@ -35,7 +35,13 @@ pending_count() {
 
 wait_for_job() {
   local job_id=$1
-  while [[ $(squeue -h -j "$job_id" -o "%i" | wc -l | awk '{print $1}') -gt 0 ]]; do
+  local queued
+  while true; do
+    if ! queued=$(squeue -h -j "$job_id" -o "%i"); then
+      echo "Could not query Slurm job $job_id; refusing to submit another tier." >&2
+      return 1
+    fi
+    if [[ -z "$queued" ]]; then return 0; fi
     sleep "$POLL_SECONDS"
   done
 }

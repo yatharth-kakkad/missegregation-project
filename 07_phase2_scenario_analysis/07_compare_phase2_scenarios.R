@@ -14,19 +14,6 @@ if (is.na(landscape_index) || landscape_index < 1L || landscape_index > nrow(man
   stop(sprintf("Run one selected landscape index (1-%d) per task.", nrow(manifest)), call. = FALSE)
 }
 
-trajectory_divergence <- function(a, b) {
-  steps <- intersect(colnames(a$x), colnames(b$x))
-  if (!length(steps)) stop("Paired trajectories have no shared recorded steps.", call. = FALSE)
-  tv <- vapply(steps, function(step) {
-    left <- a$x[, step]; names(left) <- rownames(a$x)
-    right <- b$x[, step]; names(right) <- rownames(b$x)
-    total_variation_distance(left, right)
-  }, numeric(1))
-  c(initial_total_variation = tv[[1L]], terminal_total_variation = tail(tv, 1L),
-    phase2_change_in_total_variation = tail(tv, 1L) - tv[[1L]],
-    mean_total_variation = mean(tv, na.rm = TRUE))
-}
-
 summarize_observation <- function(observed, landscape, key) {
   x <- as.matrix(observed$x)
   k <- do.call(rbind, strsplit(rownames(x), ".", fixed = TRUE)); storage.mode(k) <- "numeric"
